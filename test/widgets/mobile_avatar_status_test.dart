@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/page/setting/common/plugin_user_info_card.dart';
@@ -8,13 +9,15 @@ import 'package:zephyr/widgets/comic_simplify_entry/cover.dart';
 void main() {
   testWidgets('账号图片占满圆形裁剪区域', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: PluginUserInfoCard(
-            from: 'test',
-            avatarUrl: 'avatar',
-            avatarPath: '',
-            lines: ['test'],
+      const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: PluginUserInfoCard(
+              from: 'test',
+              avatarUrl: 'avatar',
+              avatarPath: '',
+              lines: ['test'],
+            ),
           ),
         ),
       ),

@@ -1,10 +1,9 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:zephyr/provider/plugin_registry_provider.dart';
 import 'package:zephyr/network/http/plugin/unified_comic_plugin.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/page/search/method/on_search.dart';
 import 'package:zephyr/page/search/widget/history.dart';
 import 'package:zephyr/page/search/widget/search_input_dialog.dart';
@@ -53,7 +52,8 @@ class _SearchBarState extends ConsumerState<SearchBar> {
   @override
   void initState() {
     super.initState();
-    final initialState = context.read<SearchCubit>().state;
+    final sessionId = ref.read(currentSearchSessionIdProvider);
+    final initialState = ref.read(searchQueryProvider(sessionId));
     _aggregateSources = Map<String, bool>.from(initialState.aggregateSources);
     HistoryWidget.registerPendingKeywordSyncCanceller(_keywordDebouncer.cancel);
   }
@@ -67,108 +67,98 @@ class _SearchBarState extends ConsumerState<SearchBar> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocBuilder<SearchCubit, SearchStates>(
-      builder: (context, state) => Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            CalmIconButton(
-              icon: Icons.arrow_back_rounded,
-              tooltip: t.common.back,
-              onPressed: () => context.maybePop(),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: SearchQueryField(
-                query: state.searchKeyword,
-                autoExpand: true,
-                editInPlace: true,
-                hintText: t.search.searchHint,
-                semanticLabel: t.search.title,
-                onChanged: (keyword) {
-                  // 调度时记基线：开火时 cubit 若已被提交/dialog 回写改过，
-                  // 说明这次输入已过期，直接丢弃，否则旧词盖掉新提交。
-                  final scheduledBase = context
-                      .read<SearchCubit>()
-                      .state
-                      .searchKeyword;
-                  _keywordDebouncer.run(() {
-                    if (!mounted) {
-                      return;
-                    }
-                    final searchCubit = context.read<SearchCubit>();
-                    if (searchCubit.state.searchKeyword != scheduledBase) {
-                      return;
-                    }
-                    if (searchCubit.state.searchKeyword == keyword) {
-                      return;
-                    }
-                    searchCubit.update(
-                      searchCubit.state.copyWith(searchKeyword: keyword),
-                    );
-                  });
-                },
-                onSubmitted: (keyword) {
-                  _keywordDebouncer.cancel();
-                  onSearch(
-                    context,
-                    ref,
-                    keyword,
-                    aggregateMode: widget.aggregateMode,
-                    aggregateSources: _aggregateSources,
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 6),
-            CalmIconButton(
-              icon: Icons.tune_rounded,
-              tooltip: widget.aggregateMode
-                  ? t.search.selectSourceTooltip
-                  : t.search.advancedSearchOptions,
-              onPressed: () async {
-                // dialog 回写前丢弃残留输入同步，避免旧防抖把 dialog 回写盖掉。
+    final sessionId = ref.watch(currentSearchSessionIdProvider);
+    final queryProvider = searchQueryProvider(sessionId);
+    final keyword = ref.watch(queryProvider.select((s) => s.searchKeyword));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          CalmIconButton(
+            icon: Icons.arrow_back_rounded,
+            tooltip: t.common.back,
+            onPressed: () => context.maybePop(),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: SearchQueryField(
+              query: keyword,
+              autoExpand: true,
+              editInPlace: true,
+              hintText: t.search.searchHint,
+              semanticLabel: t.search.title,
+              onChanged: (nextKeyword) {
+                final scheduledBase = ref.read(queryProvider).searchKeyword;
+                _keywordDebouncer.run(() {
+                  if (!mounted) return;
+                  final current = ref.read(queryProvider);
+                  if (current.searchKeyword != scheduledBase) return;
+                  if (current.searchKeyword == nextKeyword) return;
+                  ref
+                      .read(queryProvider.notifier)
+                      .update(current.copyWith(searchKeyword: nextKeyword));
+                });
+              },
+              onSubmitted: (submitted) {
                 _keywordDebouncer.cancel();
-                final searchCubit = context.read<SearchCubit>();
-                if (widget.aggregateMode) {
-                  final options = _sourceOptions(context);
-                  if (_aggregateSources.isEmpty) {
-                    _aggregateSources = {
-                      for (final source in options) source.pluginId: true,
-                    };
-                  }
-                  final selected = await showSourceSelectDialog(
-                    context,
-                    initial: _aggregateSources,
-                    sourceOptions: options,
-                  );
-                  if (selected != null && mounted) {
-                    searchCubit.update(
-                      searchCubit.state.copyWith(
-                        aggregateSources: Map<String, bool>.from(selected),
-                      ),
-                    );
-                    setState(() {
-                      _aggregateSources = selected;
-                    });
-                  }
-                  return;
-                }
-                await _showSingleSourceAdvancedSearch(context);
+                onSearch(
+                  context,
+                  ref,
+                  submitted,
+                  aggregateMode: widget.aggregateMode,
+                  aggregateSources: _aggregateSources,
+                );
               },
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 6),
+          CalmIconButton(
+            icon: Icons.tune_rounded,
+            tooltip: widget.aggregateMode
+                ? t.search.selectSourceTooltip
+                : t.search.advancedSearchOptions,
+            onPressed: () async {
+              _keywordDebouncer.cancel();
+              if (widget.aggregateMode) {
+                final options = _sourceOptions(context);
+                if (_aggregateSources.isEmpty) {
+                  _aggregateSources = {
+                    for (final source in options) source.pluginId: true,
+                  };
+                }
+                final selected = await showSourceSelectDialog(
+                  context,
+                  initial: _aggregateSources,
+                  sourceOptions: options,
+                );
+                if (selected != null && mounted) {
+                  final current = ref.read(queryProvider);
+                  ref
+                      .read(queryProvider.notifier)
+                      .update(
+                        current.copyWith(
+                          aggregateSources: Map<String, bool>.from(selected),
+                        ),
+                      );
+                  setState(() {
+                    _aggregateSources = selected;
+                  });
+                }
+                return;
+              }
+              await _showSingleSourceAdvancedSearch(context);
+            },
+          ),
+        ],
       ),
     );
   }
 
   Future<void> _showSingleSourceAdvancedSearch(BuildContext context) async {
-    final searchCubit = context.read<SearchCubit>();
-    // 从结果页返回时 state 里的 extern 已被响应回填成分页游标：展开弹窗必须
-    // 用干净输入，否则游标会被当成筛选参数存进订阅快照。
-    final inputStates = withSearchInputExtern(searchCubit.state);
+    final sessionId = ref.read(currentSearchSessionIdProvider);
+    final queryProvider = searchQueryProvider(sessionId);
+    final inputStates = withSearchInputExtern(ref.read(queryProvider));
     final source = inputStates.from;
 
     if (source.trim().isEmpty) {
@@ -179,9 +169,7 @@ class _SearchBarState extends ConsumerState<SearchBar> {
       source,
       searchInputExtern(inputStates),
     );
-    if (!context.mounted) {
-      return;
-    }
+    if (!context.mounted) return;
     if (scheme == null) {
       showWarningToast(t.search.advancedSearchNotSupported);
       return;
@@ -195,11 +183,13 @@ class _SearchBarState extends ConsumerState<SearchBar> {
     );
 
     if (result == null || !context.mounted) return;
-    searchCubit.update(
-      result.copyWith(
-        inputPluginExtern: Map<String, dynamic>.from(result.pluginExtern),
-      ),
-    );
+    ref
+        .read(queryProvider.notifier)
+        .update(
+          result.copyWith(
+            inputPluginExtern: Map<String, dynamic>.from(result.pluginExtern),
+          ),
+        );
   }
 
   Future<_AdvancedSearchScheme?> _loadAdvancedSearchScheme(

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_state.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_item.dart';
 import 'package:zephyr/page/bookshelf/widgets/shelf_drag_selection.dart';
 import 'package:zephyr/type/enum.dart';

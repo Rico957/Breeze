@@ -1,4 +1,3 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,7 +5,6 @@ import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/model/comic_info_meta.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/bookshelf/cubit/bookshelf_search_cubit.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
 import 'package:zephyr/page/bookshelf/service/comic_link_service.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_page.dart';
@@ -49,19 +47,12 @@ void main() {
     resetGlobalSettingForTest();
     await tester.pumpWidget(
       ProviderScope(
-        child: MultiBlocProvider(
-          providers: [
-            BlocProvider<BookshelfSearchCubit>(
-              create: (_) => BookshelfSearchCubit(),
-            ),
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: FolderShelfPage(
-                mode: ShelfPageMode.download,
-                isActive: true,
-                refreshSignal: refreshSignal,
-              ),
+        child: MaterialApp(
+          home: Scaffold(
+            body: FolderShelfPage(
+              mode: ShelfPageMode.download,
+              isActive: true,
+              refreshSignal: refreshSignal,
             ),
           ),
         ),

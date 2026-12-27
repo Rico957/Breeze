@@ -2,7 +2,6 @@ import 'package:auto_route/auto_route.dart';
 import 'package:flutter/widgets.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zephyr/config/router/router.gr.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/page/comic_info/comic_info.dart';
 import 'package:zephyr/page/comic_read/type/chapter_extern.dart';
 import 'package:zephyr/page/download/adapters/download_chapter_adapter.dart';
@@ -27,7 +26,7 @@ class JumpChapter {
   String comicId;
   ComicEntryType resolvedEntryType;
   int totalChapterCount;
-  StringSelectCubit? stringSelectCubit;
+  void Function(String)? onHistorySummaryChanged;
 
   JumpChapter._({
     required this.haveNext,
@@ -45,7 +44,7 @@ class JumpChapter {
     required this.comicId,
     required this.resolvedEntryType,
     required this.totalChapterCount,
-    this.stringSelectCubit,
+    this.onHistorySummaryChanged,
   });
 
   Future<void> jumpToChapter(BuildContext context, bool isPrev) async {
@@ -103,8 +102,6 @@ class JumpChapter {
     chapterExtern = ChapterExtern.from(useChapter.extern);
 
     if (!context.mounted) return;
-    final selectCubit = stringSelectCubit;
-    if (selectCubit == null) return;
     router.replace(
       ComicReadRoute(
         key: Key(Uuid().v4()),
@@ -119,7 +116,7 @@ class JumpChapter {
         chapterExtern: chapterExtern,
         epsNumber: useEpsNumber,
         from: from,
-        stringSelectCubit: selectCubit,
+        onHistorySummaryChanged: onHistorySummaryChanged,
       ),
     );
   }
@@ -137,7 +134,7 @@ class JumpChapter {
     int totalChapterCount,
     String comicId,
     String from, {
-    StringSelectCubit? stringSelectCubit,
+    void Function(String)? onHistorySummaryChanged,
   }) {
     final chapters = resolveUnifiedComicChapters(comicInfo, from);
 
@@ -198,7 +195,7 @@ class JumpChapter {
       comicId: comicId,
       resolvedEntryType: resolvedEntryType,
       totalChapterCount: totalChapterCount,
-      stringSelectCubit: stringSelectCubit,
+      onHistorySummaryChanged: onHistorySummaryChanged,
     );
   }
 

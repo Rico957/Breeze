@@ -4,7 +4,7 @@
 > - `lib/page/bookshelf/service/comic_folder_service.dart`
 > - `lib/page/bookshelf/service/comic_link_service.dart`
 > - `lib/page/bookshelf/widgets/folder_shelf_page.dart`
-> - `lib/page/bookshelf/bloc/folder_shelf_bloc.dart`
+> - `lib/page/bookshelf/provider/folder_shelf_provider.dart`
 
 ## 1. 核心概念
 
@@ -147,7 +147,7 @@ UI 层在需要显示路径时调用此方法。
 
 ## 4. UI 层状态
 
-`FolderShelfPage` 使用 `FolderShelfBloc` 管理：
+`FolderShelfPage` 使用 `folderShelfProvider`（`FolderShelf` Notifier）管理：
 
 - `currentPath`：当前路径字符串，根目录为 `''`。
 - `folders` / `comics`：当前路径下的子文件夹和漫画。

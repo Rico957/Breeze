@@ -57,9 +57,7 @@
 
 ### 2.3 状态管理与路由
 
-- **状态管理**：`flutter_bloc` + `bloc` + `bloc_concurrency`
-  - 复杂业务使用 `Bloc`（事件驱动）
-  - 轻量/局部状态使用 `Cubit`
+- **状态管理**：`flutter_riverpod` + `riverpod_annotation` + `riverpod_generator`（Riverpod 3 代码生成风格：`@riverpod` / `@Riverpod(...)` + `@freezed` 不可变状态，通过 `.select(...)` 与派生 Provider 控制刷新精度；详见 `lib/provider/` 与 `lib/page/*/provider/`）
 - **路由**：`auto_route`，页面使用 `@RoutePage()` 注解
 
 ### 2.4 数据持久化与网络
@@ -85,7 +83,7 @@
 ├── lib/                        # Dart/Flutter 主代码
 │   ├── main.dart               # 应用入口
 │   ├── config/                 # 全局与业务配置（GlobalSetting、Bika/JM 设置等）
-│   ├── cubit/                  # 全局轻量 Cubit
+│   ├── provider/               # 全局 Riverpod Provider（主题、设置、插件注册表、图片缓存等）
 │   ├── debug/                  # 调试页面
 │   ├── model/                  # 通用业务模型
 │   ├── network/                # 网络层、插件调用、WebDAV/S3 同步
@@ -138,8 +136,7 @@
 ```text
 page/comic_info/
 ├── comic_info.dart           # barrel 文件
-├── bloc/                     # BLoC（event/state）
-├── cubit/                    # 可选 Cubit
+├── provider/                 # Riverpod 3 Provider / Notifier（@riverpod + @freezed 状态）
 ├── method/                   # 业务方法
 ├── models/                   # 页面内模型
 ├── json/normal/              # JSON 数据类与反序列化
@@ -154,7 +151,7 @@ page/comic_info/
 - **slang**：`lib/i18n/strings*.g.dart`（输入 `lib/i18n/*.i18n.json`，配置 `slang.yaml`）
 - **flutter_rust_bridge**：`lib/src/rust/frb_generated*.dart`、`lib/src/rust/api/*.dart`、`rust/src/frb_generated.rs`
 - **auto_route**：`lib/config/router/router.gr.dart`
-- **freezed / json_serializable**：各目录下的 `*.freezed.dart`、`*.g.dart`
+- **riverpod_generator / freezed / json_serializable**：各目录下的 `*.g.dart`、`*.freezed.dart`
 - **OHOS 插件注册**：`ohos/entry/src/main/ets/plugins/GeneratedPluginRegistrant.ets`（构建生成、已在 `.gitignore` 中忽略）
 
 > `lib/object_box/model.g.dart` 现在由 `json_serializable` 生成，只承载统一数据模型；SQLite 建表脚本与全部业务 SQL 都在 Rust（`rust/breeze-core/src/db/schema_v3.sql`、`src/db/repos/`），Dart 侧 `lib/database/` 只是薄包装，没有 ObjectBox 代码生成。
@@ -407,7 +404,7 @@ cargo run -p breeze-server -- --host 0.0.0.0 --port 8080 --data-dir ./breeze_dat
 
 - Dart 包名 `zephyr`，导入使用 `package:zephyr/...`；禁止相对导入（`script/lint/check_relative_imports.py` 可检查）。
 - 页面模块使用 barrel 文件统一 `export` 下层子模块。
-- 复杂业务优先使用 `Bloc`，轻量状态使用 `Cubit`。
+- 状态管理统一使用 Riverpod 3 代码生成（`@riverpod` / `@Riverpod(...)` + `@freezed` 不可变状态），UI 通过 `.select(...)` 或派生 Provider 精确订阅所需切片。
 - 状态类一律使用 `freezed` 生成不可变数据（`equatable` 已彻底移除，`lib/` 内零引用）。
 
 ### 6.4 Rust 规范

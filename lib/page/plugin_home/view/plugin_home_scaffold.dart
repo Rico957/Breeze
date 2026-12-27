@@ -1,20 +1,21 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/provider/plugin_registry_provider.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comic_list/cubit/comic_list_cubit.dart';
+import 'package:zephyr/page/comic_list/provider/comic_list_provider.dart';
 import 'package:zephyr/page/discover/service/discover_router.dart';
-import 'package:zephyr/page/plugin_home/cubit/plugin_home_cubit.dart';
 import 'package:zephyr/page/plugin_home/plugin_home_bundle.dart';
+import 'package:zephyr/page/plugin_home/provider/plugin_home_provider.dart';
 import 'package:zephyr/page/mobile_nav_metrics.dart';
 import 'package:zephyr/page/plugin_home/view/plugin_home_tab_body.dart';
 import 'package:zephyr/page/plugin_home/view/plugin_selector_dialog.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/widgets/error_view.dart';
 import 'package:zephyr/widgets/plugin_icon.dart';
@@ -31,12 +32,12 @@ class PluginHomeScaffold extends ConsumerStatefulWidget {
     super.key,
     required this.pageTitle,
     required this.selectorTitle,
-    required this.createCubit,
+    required this.mode,
   });
 
   final String pageTitle;
   final String selectorTitle;
-  final PluginHomeCubit Function() createCubit;
+  final PluginHomeMode mode;
 
   @override
   ConsumerState<PluginHomeScaffold> createState() => _PluginHomeScaffoldState();
@@ -46,21 +47,20 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
     with TickerProviderStateMixin {
   static const double _kCompactWidthBreakpoint = 600;
 
-  late final PluginHomeCubit _cubit;
-  final Map<String, ComicListCubit> _sceneCubits = {};
+  final Map<String, String> _sceneSessionIds = {};
   TabController? _tabController;
   int _tabIndex = 0;
   bool _floatingPillVisible = true;
   double _scrollAccumulator = 0;
 
+  PluginHomeProvider get _provider => pluginHomeProvider(widget.mode);
+
   @override
   void initState() {
     super.initState();
-    _cubit = widget.createCubit();
-    // init 结束后直接加载，无延迟 hack。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _cubit.load();
+        unawaited(ref.read(_provider.notifier).load());
       }
     });
   }
@@ -68,10 +68,7 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
   @override
   void dispose() {
     _tabController?.dispose();
-    for (final notifier in _sceneCubits.values) {
-      notifier.close();
-    }
-    _cubit.close();
+    _sceneSessionIds.clear();
     super.dispose();
   }
 
@@ -124,25 +121,24 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
     final wanted = <String>{};
     for (var i = 0; i < bundle.tabs.length; i++) {
       final tab = bundle.tabs[i];
-      if (tab.scene == null) {
-        continue;
-      }
+      if (tab.scene == null) continue;
       final key = '${tab.id}#$i';
       wanted.add(key);
-      _sceneCubits.putIfAbsent(
+      _sceneSessionIds.putIfAbsent(
         key,
-        // 新两页内的 scene：登录错误不出全局弹窗，由 tab 错误体出登录/刷新。
-        () => ComicListCubit(
-          initialScene: tab.scene,
-          suppressNeedLoginEvent: true,
+        () => createComicListSession(
+          ComicListSessionConfig(
+            initialScene: tab.scene,
+            suppressNeedLoginEvent: true,
+          ),
         ),
       );
     }
-    final stale = _sceneCubits.keys
+    final stale = _sceneSessionIds.keys
         .where((key) => !wanted.contains(key))
         .toList();
     for (final key in stale) {
-      _sceneCubits.remove(key)?.close();
+      _sceneSessionIds.remove(key);
     }
     _syncTabController(bundle.tabs.length);
   }
@@ -151,10 +147,7 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
     _tabController?.dispose();
     _tabController = null;
     _tabIndex = 0;
-    for (final notifier in _sceneCubits.values) {
-      notifier.close();
-    }
-    _sceneCubits.clear();
+    _sceneSessionIds.clear();
   }
 
   void _syncTabController(int tabCount) {
@@ -193,122 +186,107 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider.value(
-      value: _cubit,
-      child: BlocConsumer<PluginHomeCubit, PluginHomeState>(
-        listenWhen: (previous, current) =>
-            previous.pluginId != current.pluginId ||
-            previous.bundle != current.bundle ||
-            previous.reloadSignal != current.reloadSignal,
-        listener: (context, state) => _syncSceneCubits(state),
-        builder: (context, state) {
-          final c = context.calm;
-          final bundle = state.bundle;
-          final tabs = bundle?.tabs ?? const <PluginHomeTab>[];
-          final activeIndex = tabs.isEmpty
-              ? 0
-              : _tabIndex.clamp(0, tabs.length - 1);
-          final activeTab = tabs.isEmpty ? null : tabs[activeIndex];
-          final hasTabBar = tabs.length > 1 && _tabController != null;
-          final pluginMeta = state.pluginId.isEmpty
-              ? (name: '', iconUrl: '')
-              : ref.watch(
-                  pluginRegistryProvider.select(
-                    (registry) => (
-                      name: registry.pluginName(state.pluginId),
-                      iconUrl: registry.pluginIconUrl(state.pluginId) ?? '',
-                    ),
-                  ),
-                );
-          final leftHandMode = ref.watch(
-            globalSettingNotifierProvider.select(
-              (state) => state.leftHandModeEnabled,
-            ),
-          );
-          final pluginLabel = pluginMeta.name.isNotEmpty
-              ? pluginMeta.name
-              : widget.pageTitle;
-
-          return Scaffold(
-            backgroundColor: c.bg,
-            appBar: CalmStatusBar(color: c.surface),
-            body: SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final useFloatingSwitcher =
-                      constraints.maxWidth < _kCompactWidthBreakpoint;
-                  return Column(
-                    children: [
-                      _buildTopBar(
-                        context,
-                        state: state,
-                        tabs: tabs,
-                        activeTab: activeTab,
-                        activeIndex: activeIndex,
-                        hasTabBar: hasTabBar,
-                        pluginLabel: pluginLabel,
-                        pluginIconUrl: pluginMeta.iconUrl,
-                        useFloatingSwitcher: useFloatingSwitcher,
-                      ),
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            NotificationListener<ScrollNotification>(
-                              onNotification: _handleScrollNotification,
-                              child: _buildBody(
-                                context,
-                                state,
-                                tabs: tabs,
-                                activeIndex: activeIndex,
-                              ),
-                            ),
-                            if (useFloatingSwitcher &&
-                                state.candidates.isNotEmpty)
-                              Positioned(
-                                bottom:
-                                    16 + MobileNavScope.maybeInsetOf(context),
-                                left: leftHandMode ? 16 : null,
-                                right: leftHandMode ? null : 16,
-                                child: IgnorePointer(
-                                  ignoring: !_floatingPillVisible,
-                                  child: AnimatedSlide(
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutCubic,
-                                    offset: _floatingPillVisible
-                                        ? Offset.zero
-                                        : const Offset(0, 1.35),
-                                    child: AnimatedOpacity(
-                                      duration: const Duration(
-                                        milliseconds: 180,
-                                      ),
-                                      curve: Curves.easeOut,
-                                      opacity: _floatingPillVisible ? 1 : 0,
-                                      child: _FloatingPluginSwitcherPill(
-                                        pluginId: state.pluginId,
-                                        label: pluginLabel,
-                                        iconUrl: pluginMeta.iconUrl,
-                                        tooltip: widget.selectorTitle,
-                                        canQuickSwitch:
-                                            state.candidates.length > 1,
-                                        onTap: () =>
-                                            _openSelector(context, state),
-                                        onQuickSwitch: (delta) =>
-                                            _quickSwitchPlugin(state, delta),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
+    ref.listen<(String, PluginHomeBundle?, int)>(
+      _provider.select((s) => (s.pluginId, s.bundle, s.reloadSignal)),
+      (_, _) => _syncSceneCubits(ref.read(_provider)),
+    );
+    final state = ref.watch(_provider);
+    final c = context.calm;
+    final bundle = state.bundle;
+    final tabs = bundle?.tabs ?? const <PluginHomeTab>[];
+    final activeIndex = tabs.isEmpty ? 0 : _tabIndex.clamp(0, tabs.length - 1);
+    final activeTab = tabs.isEmpty ? null : tabs[activeIndex];
+    final hasTabBar = tabs.length > 1 && _tabController != null;
+    final pluginMeta = state.pluginId.isEmpty
+        ? (name: '', iconUrl: '')
+        : ref.watch(
+            pluginRegistryProvider.select(
+              (registry) => (
+                name: registry.pluginName(state.pluginId),
+                iconUrl: registry.pluginIconUrl(state.pluginId) ?? '',
               ),
             ),
           );
-        },
+    final leftHandMode = ref.watch(
+      globalSettingNotifierProvider.select(
+        (state) => state.leftHandModeEnabled,
+      ),
+    );
+    final pluginLabel = pluginMeta.name.isNotEmpty
+        ? pluginMeta.name
+        : widget.pageTitle;
+
+    return Scaffold(
+      backgroundColor: c.bg,
+      appBar: CalmStatusBar(color: c.surface),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final useFloatingSwitcher =
+                constraints.maxWidth < _kCompactWidthBreakpoint;
+            return Column(
+              children: [
+                _buildTopBar(
+                  context,
+                  state: state,
+                  tabs: tabs,
+                  activeTab: activeTab,
+                  activeIndex: activeIndex,
+                  hasTabBar: hasTabBar,
+                  pluginLabel: pluginLabel,
+                  pluginIconUrl: pluginMeta.iconUrl,
+                  useFloatingSwitcher: useFloatingSwitcher,
+                ),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      NotificationListener<ScrollNotification>(
+                        onNotification: _handleScrollNotification,
+                        child: _buildBody(
+                          context,
+                          state,
+                          tabs: tabs,
+                          activeIndex: activeIndex,
+                        ),
+                      ),
+                      if (useFloatingSwitcher && state.candidates.isNotEmpty)
+                        Positioned(
+                          bottom: 16 + MobileNavScope.maybeInsetOf(context),
+                          left: leftHandMode ? 16 : null,
+                          right: leftHandMode ? null : 16,
+                          child: IgnorePointer(
+                            ignoring: !_floatingPillVisible,
+                            child: AnimatedSlide(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              offset: _floatingPillVisible
+                                  ? Offset.zero
+                                  : const Offset(0, 1.35),
+                              child: AnimatedOpacity(
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOut,
+                                opacity: _floatingPillVisible ? 1 : 0,
+                                child: _FloatingPluginSwitcherPill(
+                                  pluginId: state.pluginId,
+                                  label: pluginLabel,
+                                  iconUrl: pluginMeta.iconUrl,
+                                  tooltip: widget.selectorTitle,
+                                  canQuickSwitch: state.candidates.length > 1,
+                                  onTap: () => _openSelector(context, state),
+                                  onQuickSwitch: (delta) =>
+                                      _quickSwitchPlugin(state, delta),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -389,7 +367,7 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
           CalmIconButton(
             icon: Icons.refresh_rounded,
             tooltip: t.common.refresh,
-            onPressed: () => _cubit.retry(),
+            onPressed: () => unawaited(ref.read(_provider.notifier).retry()),
           ),
         ],
       ),
@@ -397,48 +375,57 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
   }
 
   Widget _buildActions(PluginHomeState state, PluginHomeTab? tab, int index) {
-    final sceneCubit = tab == null || tab.isPage
+    final sessionId = tab == null || tab.isPage
         ? null
-        : _sceneCubits['${tab.id}#$index'];
-    return StreamBuilder<ComicListState>(
-      stream: sceneCubit?.stream,
-      builder: (context, _) {
-        Widget? actions;
-        if (sceneCubit != null && sceneCubit.state.canOpenFilter) {
-          actions = Padding(
-            key: const ValueKey('scene-filter'),
-            padding: const EdgeInsetsDirectional.only(end: 6),
-            child: CalmIconButton(
-              icon: Icons.tune_rounded,
-              tooltip: t.comicList.filter,
-              selected: sceneCubit.state.hasActiveFilter,
-              onPressed: () => openPluginHomeFilterDialog(context, sceneCubit),
+        : _sceneSessionIds['${tab.id}#$index'];
+    if (sessionId != null) {
+      return Consumer(
+        builder: (context, ref, _) {
+          final (canOpen: canOpenFilter, active: hasActiveFilter) = ref.watch(
+            comicListProvider(sessionId).select(
+              (s) => (canOpen: s.canOpenFilter, active: s.hasActiveFilter),
             ),
           );
-        } else if (tab != null && tab.isPage && tab.headerActions.isNotEmpty) {
-          actions = Row(
-            key: ValueKey((state.pluginId, tab.id, index)),
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final action in tab.headerActions)
-                Padding(
+          final Widget? actions = canOpenFilter
+              ? Padding(
+                  key: const ValueKey('scene-filter'),
                   padding: const EdgeInsetsDirectional.only(end: 6),
                   child: CalmIconButton(
-                    icon: _iconForAction(action),
-                    tooltip: action['title']?.toString() ?? t.oldHome.function,
-                    onPressed: () => DiscoverRouter.route(
-                      context,
-                      action: action,
-                      currentFrom: state.pluginId,
-                    ),
+                    icon: Icons.tune_rounded,
+                    tooltip: t.comicList.filter,
+                    selected: hasActiveFilter,
+                    onPressed: () =>
+                        openPluginHomeFilterDialog(context, ref, sessionId),
                   ),
+                )
+              : null;
+          return CalmAnimatedAction(child: actions);
+        },
+      );
+    }
+    Widget? actions;
+    if (tab != null && tab.isPage && tab.headerActions.isNotEmpty) {
+      actions = Row(
+        key: ValueKey((state.pluginId, tab.id, index)),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final action in tab.headerActions)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: CalmIconButton(
+                icon: _iconForAction(action),
+                tooltip: action['title']?.toString() ?? t.oldHome.function,
+                onPressed: () => DiscoverRouter.route(
+                  context,
+                  action: action,
+                  currentFrom: state.pluginId,
                 ),
-            ],
-          );
-        }
-        return CalmAnimatedAction(child: actions);
-      },
-    );
+              ),
+            ),
+        ],
+      );
+    }
+    return CalmAnimatedAction(child: actions);
   }
 
   void _search(BuildContext context, PluginHomeState state) {
@@ -490,7 +477,7 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
       return ErrorView(
         errorMessage: state.error,
         loginPluginId: state.loginPluginId,
-        onRetry: () => _cubit.retry(),
+        onRetry: () => unawaited(ref.read(_provider.notifier).retry()),
       );
     }
     final bundle = state.bundle;
@@ -521,7 +508,9 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
         key: ValueKey('${state.pluginId}_${tab.id}_$index'),
         pluginId: state.pluginId,
         tab: tab,
-        sceneCubit: tab.scene == null ? null : _sceneCubits['${tab.id}#$index'],
+        sceneSessionId: tab.scene == null
+            ? null
+            : _sceneSessionIds['${tab.id}#$index'],
       );
     }
     // 多 tab：TabBarView 支持左右滑动切换，controller 与 TabBar 共用。
@@ -535,9 +524,9 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
             key: ValueKey('${state.pluginId}_${tabs[i].id}_$i'),
             pluginId: state.pluginId,
             tab: tabs[i],
-            sceneCubit: tabs[i].scene == null
+            sceneSessionId: tabs[i].scene == null
                 ? null
-                : _sceneCubits['${tabs[i].id}#$i'],
+                : _sceneSessionIds['${tabs[i].id}#$i'],
           ),
       ],
     );
@@ -580,12 +569,13 @@ class _PluginHomeScaffoldState extends ConsumerState<PluginHomeScaffold>
       _tabIndex = 0;
       _floatingPillVisible = true;
     });
-    await _cubit.switchPlugin(pluginId);
+    await ref.read(_provider.notifier).switchPlugin(pluginId);
     if (!mounted) {
       return;
     }
-    if (_cubit.state.error.isNotEmpty) {
-      showErrorToast(_cubit.state.error);
+    final error = ref.read(_provider).error;
+    if (error.isNotEmpty) {
+      showErrorToast(error);
     }
   }
 }

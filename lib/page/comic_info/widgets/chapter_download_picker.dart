@@ -1,4 +1,4 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/i18n/strings.g.dart';
@@ -7,7 +7,7 @@ import 'package:zephyr/object_box/model.dart';
 import 'package:zephyr/page/bookshelf/service/comic_folder_service.dart';
 import 'package:zephyr/page/bookshelf/service/comic_link_service.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_target_picker.dart';
-import 'package:zephyr/page/comic_info/cubit/episode_download_status_cubit.dart';
+import 'package:zephyr/page/comic_info/provider/episode_download_provider.dart';
 import 'package:zephyr/page/comic_info/method/chapter_group.dart';
 import 'package:zephyr/page/download/models/download_chapter.dart';
 import 'package:zephyr/service/download/download_battery_hint.dart';
@@ -172,7 +172,7 @@ Future<bool> runComicChapterDownloadFlow(
   required String comicName,
   required List<DownloadChapter> chapters,
   required EpisodeDownloadStatusState status,
-  EpisodeDownloadStatusCubit? statusCubit,
+  ProviderContainer? container,
   String coverUrl = '',
   String coverPath = '',
   bool descending = false,
@@ -187,7 +187,7 @@ Future<bool> runComicChapterDownloadFlow(
     context,
     chapters: chapters,
     status: status,
-    statusCubit: statusCubit,
+    container: container,
     comicName: comicName,
     descending: descending,
   );
@@ -231,7 +231,7 @@ Future<List<DownloadChapter>?> showChapterDownloadPicker(
   BuildContext context, {
   required List<DownloadChapter> chapters,
   required EpisodeDownloadStatusState status,
-  EpisodeDownloadStatusCubit? statusCubit,
+  ProviderContainer? container,
   String comicName = '',
   bool descending = false,
   List<String> initiallySelectedIds = const <String>[],
@@ -244,7 +244,7 @@ Future<List<DownloadChapter>?> showChapterDownloadPicker(
           MediaQuery.sizeOf(ctx).height * (isBottomSheet ? 0.86 : 0.80);
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
-        child: statusCubit == null
+        child: container == null
             ? _ChapterDownloadPicker(
                 chapters: chapters,
                 status: status,
@@ -253,18 +253,20 @@ Future<List<DownloadChapter>?> showChapterDownloadPicker(
                 initiallySelectedIds: initiallySelectedIds,
                 isBottomSheet: isBottomSheet,
               )
-            : BlocBuilder<
-                EpisodeDownloadStatusCubit,
-                EpisodeDownloadStatusState
-              >(
-                bloc: statusCubit,
-                builder: (_, liveStatus) => _ChapterDownloadPicker(
-                  chapters: chapters,
-                  status: liveStatus,
-                  comicName: comicName,
-                  initiallyDescending: descending,
-                  initiallySelectedIds: initiallySelectedIds,
-                  isBottomSheet: isBottomSheet,
+            : UncontrolledProviderScope(
+                container: container,
+                child: Consumer(
+                  builder: (_, ref, _) {
+                    final liveStatus = ref.watch(episodeDownloadStatusProvider);
+                    return _ChapterDownloadPicker(
+                      chapters: chapters,
+                      status: liveStatus,
+                      comicName: comicName,
+                      initiallyDescending: descending,
+                      initiallySelectedIds: initiallySelectedIds,
+                      isBottomSheet: isBottomSheet,
+                    );
+                  },
                 ),
               ),
       );

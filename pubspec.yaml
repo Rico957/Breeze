@@ -17,9 +17,6 @@ dependencies:
 
   # 路由与状态管理
   auto_route: ^11.0.0 # 路由: 声明式路由
-  bloc: ^9.0.0 # 状态: 管理核心
-  flutter_bloc: ^9.0.0 # 状态: Flutter BLoC 组件
-  bloc_concurrency: ^0.3.0 # 状态: 事件并发策略
   flutter_riverpod: ^3.5.0 # 状态: Riverpod 响应式状态管理
   riverpod_annotation: ^4.0.8 # 状态: Riverpod 3 注解
   event_bus: ^2.0.1 # 事件: 全局事件总线
@@ -100,7 +97,6 @@ dependencies:
   logger: ^2.5.0 # 工具: 日志输出
   stack_trace: ^1.12.0 # 工具: 堆栈处理
   collection: ^1.18.0 # 工具: 集合扩展
-  stream_transform: ^2.1.1 # 工具: Stream 变换
   intl: ^0.20.2 # 国际化: 文案与格式化
   code_assets: ^2.0.0 # FFI: hooks/build.dart 使用的目标平台配置类型
   native_toolchain_rust: ^1.0.4 # FFI: Rust 构建工具

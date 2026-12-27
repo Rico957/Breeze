@@ -1,6 +1,6 @@
 import 'package:zephyr/widgets/comic_entry/models/models.dart';
 import 'package:zephyr/network/http/plugin/unified_comic_plugin.dart';
-import 'package:zephyr/page/search_result/bloc/search_bloc.dart';
+import 'package:zephyr/page/search_result/provider/search_result_provider.dart';
 import 'package:zephyr/page/search_result/models/bloc_state.dart';
 import 'package:zephyr/page/search_result/models/comic_number.dart';
 import 'package:zephyr/page/search_result/models/unified_plugin_search.dart';

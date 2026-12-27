@@ -1,79 +1,77 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comic_info/bloc/comic_preview_bloc.dart';
 import 'package:zephyr/page/comic_info/models/unified_plugin_preview.dart';
+import 'package:zephyr/page/comic_info/provider/comic_preview_provider.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/ui/ui.dart';
-import 'package:zephyr/widgets/picture_bloc/bloc/picture_bloc.dart';
-import 'package:zephyr/widgets/picture_bloc/models/picture_info.dart';
+import 'package:zephyr/provider/picture_provider.dart';
 import 'package:zephyr/util/io/local_image.dart';
 
-class ComicPreviewSliver extends StatelessWidget {
+class ComicPreviewSliver extends ConsumerWidget {
   const ComicPreviewSliver({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<ComicPreviewBloc, ComicPreviewState>(
-      builder: (context, state) {
-        if (state.status == ComicPreviewStatus.failure && state.items.isEmpty) {
-          return SliverMainAxisGroup(
-            slivers: [
-              _header(context),
-              SliverToBoxAdapter(child: _initialFailure(context)),
-            ],
-          );
-        }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(comicPreviewProvider);
+    final cfg = ref.watch(comicPreviewConfigProvider);
+    final comicId = cfg?.comicId ?? '';
+    final from = cfg?.from ?? '';
+    if (state.status == ComicPreviewStatus.failure && state.items.isEmpty) {
+      return SliverMainAxisGroup(
+        slivers: [
+          _header(context),
+          SliverToBoxAdapter(child: _initialFailure(context, ref)),
+        ],
+      );
+    }
 
-        if (state.status == ComicPreviewStatus.success &&
-            state.items.isEmpty &&
-            state.hasReachedMax) {
-          return const SliverToBoxAdapter(child: SizedBox.shrink());
-        }
+    if (state.status == ComicPreviewStatus.success &&
+        state.items.isEmpty &&
+        state.hasReachedMax) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
 
-        return SliverMainAxisGroup(
-          slivers: [
-            _header(context),
-            if (state.status == ComicPreviewStatus.initial &&
-                state.items.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Center(child: CalmLoading()),
-                ),
-              )
-            else ...[
-              SliverGrid(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 180,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 0.72,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => _ComicPreviewTile(
-                    key: ValueKey(_itemKey(state.items[index], index)),
-                    item: state.items[index],
-                    comicId: context.read<ComicPreviewBloc>().comicId,
-                    from: context.read<ComicPreviewBloc>().from,
-                  ),
-                  childCount: state.items.length,
-                ),
+    return SliverMainAxisGroup(
+      slivers: [
+        _header(context),
+        if (state.status == ComicPreviewStatus.initial && state.items.isEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Center(child: CalmLoading()),
+            ),
+          )
+        else ...[
+          SliverGrid(
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 180,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.72,
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) => _ComicPreviewTile(
+                key: ValueKey(_itemKey(state.items[index], index)),
+                item: state.items[index],
+                comicId: comicId,
+                from: from,
               ),
-              if (state.status == ComicPreviewStatus.loadingMore)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 14),
-                    child: Center(child: CalmLoading()),
-                  ),
-                ),
-              _footer(context, state),
-            ],
-          ],
-        );
-      },
+              childCount: state.items.length,
+            ),
+          ),
+          if (state.status == ComicPreviewStatus.loadingMore)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Center(child: CalmLoading()),
+              ),
+            ),
+          _footer(context, ref, state),
+        ],
+      ],
     );
   }
 
@@ -94,7 +92,7 @@ class ComicPreviewSliver extends StatelessWidget {
     );
   }
 
-  Widget _initialFailure(BuildContext context) {
+  Widget _initialFailure(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Center(
@@ -102,14 +100,13 @@ class ComicPreviewSliver extends StatelessWidget {
           label: t.searchResult.retry,
           icon: Icons.refresh_rounded,
           variant: CalmButtonVariant.tonal,
-          onPressed: () =>
-              context.read<ComicPreviewBloc>().add(const LoadComicPreview()),
+          onPressed: () => ref.read(comicPreviewProvider.notifier).load(),
         ),
       ),
     );
   }
 
-  Widget _footer(BuildContext context, ComicPreviewState state) {
+  Widget _footer(BuildContext context, WidgetRef ref, ComicPreviewState state) {
     if (state.hasReachedMax) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
@@ -123,9 +120,8 @@ class ComicPreviewSliver extends StatelessWidget {
               icon: Icons.refresh_rounded,
               variant: CalmButtonVariant.tonal,
               size: CalmButtonSize.xs,
-              onPressed: () => context.read<ComicPreviewBloc>().add(
-                const LoadComicPreview(loadMore: true),
-              ),
+              onPressed: () =>
+                  ref.read(comicPreviewProvider.notifier).load(loadMore: true),
             ),
           ),
         ),
@@ -143,9 +139,8 @@ class ComicPreviewSliver extends StatelessWidget {
             trailingIcon: Icons.keyboard_arrow_down_rounded,
             variant: CalmButtonVariant.ghost,
             size: CalmButtonSize.xs,
-            onPressed: () => context.read<ComicPreviewBloc>().add(
-              const LoadComicPreview(loadMore: true),
-            ),
+            onPressed: () =>
+                ref.read(comicPreviewProvider.notifier).load(loadMore: true),
           ),
         ),
       ),
@@ -158,7 +153,7 @@ class ComicPreviewSliver extends StatelessWidget {
   }
 }
 
-class _ComicPreviewTile extends StatelessWidget {
+class _ComicPreviewTile extends ConsumerWidget {
   const _ComicPreviewTile({
     super.key,
     required this.item,
@@ -171,7 +166,7 @@ class _ComicPreviewTile extends StatelessWidget {
   final String from;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final m = context.calmMetrics;
     final pictureInfo = PictureInfo(
       from: from,
@@ -182,48 +177,39 @@ class _ComicPreviewTile extends StatelessWidget {
       pictureType: PictureType.comic,
       extern: item.extern,
     );
-    return BlocProvider(
-      create: (_) => PictureBloc()..add(GetPicture(pictureInfo)),
-      child: BlocBuilder<PictureBloc, PictureLoadState>(
-        builder: (context, state) {
-          switch (state.status) {
-            case PictureLoadStatus.initial:
-              // 静态占位：预览图数量多，持续动画在墨水屏上会拖出残影。
-              return _tileBackground(
+    return ref
+        .watch(cachedPictureProvider(pictureInfo: pictureInfo))
+        .when(
+          loading: () => _tileBackground(
+            context,
+            Icon(
+              Icons.image_outlined,
+              size: m.isMobile ? 22 : 18,
+              color: context.calm.text3.withValues(alpha: 0.7),
+            ),
+          ),
+          data: (imagePath) => _HoverablePreviewImage(
+            imagePath: imagePath,
+            onTap: () =>
+                context.pushRoute(FullRouteImageRoute(imagePath: imagePath)),
+          ),
+          error: (_, _) => MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: () => ref.invalidate(
+                cachedPictureProvider(pictureInfo: pictureInfo),
+              ),
+              child: _tileBackground(
                 context,
                 Icon(
-                  Icons.image_outlined,
+                  Icons.refresh_rounded,
                   size: m.isMobile ? 22 : 18,
-                  color: context.calm.text3.withValues(alpha: 0.7),
+                  color: context.calm.text2,
                 ),
-              );
-            case PictureLoadStatus.success:
-              return _HoverablePreviewImage(
-                imagePath: state.imagePath!,
-                onTap: () => context.pushRoute(
-                  FullRouteImageRoute(imagePath: state.imagePath!),
-                ),
-              );
-            case PictureLoadStatus.failure:
-              return MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: () =>
-                      context.read<PictureBloc>().add(GetPicture(pictureInfo)),
-                  child: _tileBackground(
-                    context,
-                    Icon(
-                      Icons.refresh_rounded,
-                      size: m.isMobile ? 22 : 18,
-                      color: context.calm.text2,
-                    ),
-                  ),
-                ),
-              );
-          }
-        },
-      ),
-    );
+              ),
+            ),
+          ),
+        );
   }
 
   Widget _tileBackground(BuildContext context, Widget child) {

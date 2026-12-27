@@ -1,13 +1,12 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/page/comic_info/json/normal/normal_comic_all_info.dart';
+import 'package:zephyr/page/comic_info/provider/comic_history_summary_provider.dart';
+import 'package:zephyr/page/comic_info/provider/episode_download_provider.dart';
 import 'package:zephyr/page/comic_read/type/chapter_extern.dart';
 import 'package:zephyr/page/download/adapters/download_chapter_adapter.dart';
 import 'package:zephyr/page/download/models/download_chapter.dart';
-import 'package:zephyr/page/comic_info/cubit/episode_download_status_cubit.dart';
-import 'package:zephyr/page/comic_info/cubit/episode_selection_cubit.dart';
 import 'package:zephyr/page/comic_info/widgets/episode_download_controller.dart';
 import 'package:zephyr/service/download/download_service_manager.dart';
 import 'package:zephyr/type/enum.dart';
@@ -79,72 +78,75 @@ class EpButtonWidget extends StatelessWidget {
         : convertChineseForDisplay(rawTitle);
     final episodeLabel = t.comicInfo.episodeLabel(index: displayNumber);
 
-    // RepaintBoundary 把进度圈动画隔离在行内；选中态只听 selectionCubit，
+    // RepaintBoundary 把进度圈动画隔离在行内；选中态只听 episodeSelectionProvider，
     // 下载进度 tick 不会重建标题/背景整行。
     return RepaintBoundary(
-      child: BlocBuilder<EpisodeSelectionCubit, int>(
-        bloc: controller.selectionCubit,
-        builder: (context, _) {
-          final c = context.calm;
-          final m = context.calmMetrics;
-          final selectionMode = controller.selectionMode;
-          final selected = controller.selectedIds.contains(chapter.id);
-          // 已读行整体置灰（保留可点击），但保持不透明以外的次级色阶。
-          final readColor = c.text3.withValues(alpha: 0.72);
-          return _EpisodeCardSurface(
-            selected: selected,
-            isRead: isRead,
-            onTap: selectionMode ? onToggleSelect : () => _openRead(context),
-            onLongPress: onEnterSelect,
-            child: Row(
-              children: [
-                if (selectionMode)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: Icon(
-                      selected
-                          ? Icons.check_circle_rounded
-                          : Icons.radio_button_unchecked,
-                      color: selected ? c.accent : c.text3,
-                      size: m.isMobile ? 22 : 19,
+      child: UncontrolledProviderScope(
+        container: controller.container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            ref.watch(episodeSelectionProvider);
+            final c = context.calm;
+            final m = context.calmMetrics;
+            final selectionMode = controller.selectionMode;
+            final selected = controller.selectedIds.contains(chapter.id);
+            // 已读行整体置灰（保留可点击），但保持不透明以外的次级色阶。
+            final readColor = c.text3.withValues(alpha: 0.72);
+            return _EpisodeCardSurface(
+              selected: selected,
+              isRead: isRead,
+              onTap: selectionMode ? onToggleSelect : () => _openRead(context),
+              onLongPress: onEnterSelect,
+              child: Row(
+                children: [
+                  if (selectionMode)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked,
+                        color: selected ? c.accent : c.text3,
+                        size: m.isMobile ? 22 : 19,
+                      ),
                     ),
-                  ),
-                Text(
-                  episodeLabel,
-                  textHeightBehavior: kCalmTextHeightBehavior,
-                  strutStyle: calmStrut(m.bodyCompact),
-                  style: TextStyle(
-                    fontSize: m.bodyCompact,
-                    fontWeight: FontWeight.w700,
-                    color: isRead ? readColor : c.accent,
-                    height: 1.2,
-                    leadingDistribution: TextLeadingDistribution.even,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Text(
+                    episodeLabel,
+                    textHeightBehavior: kCalmTextHeightBehavior,
+                    strutStyle: calmStrut(m.bodyCompact),
                     style: TextStyle(
-                      fontWeight: isRead ? FontWeight.w500 : FontWeight.w600,
-                      fontSize: m.isMobile ? m.bodyLarge : 15,
-                      color: isRead ? readColor : c.text,
+                      fontSize: m.bodyCompact,
+                      fontWeight: FontWeight.w700,
+                      color: isRead ? readColor : c.accent,
+                      height: 1.2,
+                      leadingDistribution: TextLeadingDistribution.even,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                ),
-                _EpisodeTrailing(
-                  controller: controller,
-                  chapter: chapter,
-                  downloadAllowed: downloadAllowed,
-                  onAction: onAction,
-                ),
-              ],
-            ),
-          );
-        },
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: isRead ? FontWeight.w500 : FontWeight.w600,
+                        fontSize: m.isMobile ? m.bodyLarge : 15,
+                        color: isRead ? readColor : c.text,
+                      ),
+                    ),
+                  ),
+                  _EpisodeTrailing(
+                    controller: controller,
+                    chapter: chapter,
+                    downloadAllowed: downloadAllowed,
+                    onAction: onAction,
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -186,7 +188,7 @@ class EpButtonWidget extends StatelessWidget {
             chapterExtern: ChapterExtern.from(local.extern),
             epsNumber: lookup.chapterCount,
             from: from,
-            stringSelectCubit: context.read<StringSelectCubit>(),
+            onHistorySummaryChanged: _historySummaryCallback(context),
           ),
         );
         return;
@@ -210,9 +212,19 @@ class EpButtonWidget extends StatelessWidget {
         chapterExtern: enrichEpisodeChapterExtern(doc, chapterExtern),
         epsNumber: epsLength,
         from: from,
-        stringSelectCubit: context.read<StringSelectCubit>(),
+        onHistorySummaryChanged: _historySummaryCallback(context),
       ),
     );
+  }
+
+  void Function(String)? _historySummaryCallback(BuildContext context) {
+    try {
+      final container = ProviderScope.containerOf(context, listen: false);
+      final notifier = container.read(comicHistorySummaryProvider.notifier);
+      return notifier.setSummary;
+    } catch (_) {
+      return null;
+    }
   }
 
   ChapterExtern enrichEpisodeChapterExtern(
@@ -225,7 +237,7 @@ class EpButtonWidget extends StatelessWidget {
 
 /// 章节行右侧下载角标：独立监听下载状态，进度 tick 时只重建
 /// 这个 32x32 槽位，不重建整行标题/背景。
-class _EpisodeTrailing extends StatelessWidget {
+class _EpisodeTrailing extends ConsumerWidget {
   const _EpisodeTrailing({
     required this.controller,
     required this.chapter,
@@ -239,7 +251,7 @@ class _EpisodeTrailing extends StatelessWidget {
   final VoidCallback? onAction;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
     final m = context.calmMetrics;
     final iconSize = m.isMobile ? 22.0 : 19.0;
@@ -255,69 +267,57 @@ class _EpisodeTrailing extends StatelessWidget {
       );
     }
     // 只订阅自己这一章的 (status, progress)：别的章节进度变化时不重建。
-    return BlocSelector<
-      EpisodeDownloadStatusCubit,
-      EpisodeDownloadStatusState,
-      (ChapterDownloadStatus, double?)
-    >(
-      bloc: controller.statusCubit,
-      selector: (state) => (state.statusOf(chapter), state.progressOf(chapter)),
-      builder: (context, selected) {
-        final status = selected.$1;
-        switch (status) {
-          case ChapterDownloadStatus.notDownloaded:
-            return _slot(
-              context,
-              Icon(
-                Icons.download_outlined,
-                size: iconSize,
-                color: c.text3.withValues(alpha: 0.75),
-              ),
-            );
-          case ChapterDownloadStatus.queued:
-            return _slot(
-              context,
-              Icon(
-                Icons.hourglass_empty_rounded,
-                size: iconSize,
-                color: c.text3.withValues(alpha: 0.75),
-              ),
-            );
-          case ChapterDownloadStatus.downloading:
-            return _slot(
-              context,
-              SizedBox.square(
-                dimension: m.isMobile ? 20 : 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  value: selected.$2,
-                  color: c.accent,
-                  backgroundColor: c.accentSoft,
-                ),
-              ),
-            );
-          case ChapterDownloadStatus.failed:
-            return _slot(
-              context,
-              Icon(
-                Icons.error_outline_rounded,
-                size: iconSize,
-                color: c.danger,
-              ),
-            );
-          case ChapterDownloadStatus.downloaded:
-            // 已下载：柔和成功色微标记，不用大面积色块抢标题。
-            return _slot(
-              context,
-              Icon(
-                Icons.check_circle_rounded,
-                size: iconSize,
-                color: c.success,
-              ),
-            );
-        }
-      },
+    final selected = ref.watch(
+      episodeChapterDownloadStatusProvider(
+        id: chapter.id,
+        requestId: chapter.effectiveRequestId,
+        order: chapter.order,
+      ),
     );
+    switch (selected.$1) {
+      case ChapterDownloadStatus.notDownloaded:
+        return _slot(
+          context,
+          Icon(
+            Icons.download_outlined,
+            size: iconSize,
+            color: c.text3.withValues(alpha: 0.75),
+          ),
+        );
+      case ChapterDownloadStatus.queued:
+        return _slot(
+          context,
+          Icon(
+            Icons.hourglass_empty_rounded,
+            size: iconSize,
+            color: c.text3.withValues(alpha: 0.75),
+          ),
+        );
+      case ChapterDownloadStatus.downloading:
+        return _slot(
+          context,
+          SizedBox.square(
+            dimension: m.isMobile ? 20 : 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              value: selected.$2,
+              color: c.accent,
+              backgroundColor: c.accentSoft,
+            ),
+          ),
+        );
+      case ChapterDownloadStatus.failed:
+        return _slot(
+          context,
+          Icon(Icons.error_outline_rounded, size: iconSize, color: c.danger),
+        );
+      case ChapterDownloadStatus.downloaded:
+        // 已下载：柔和成功色微标记，不用大面积色块抢标题。
+        return _slot(
+          context,
+          Icon(Icons.check_circle_rounded, size: iconSize, color: c.success),
+        );
+    }
   }
 
   // 行内容高度只有 32（56-上下 padding），IconButton 默认最小 40 会被纵向

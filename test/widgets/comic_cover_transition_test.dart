@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/page/mobile_tab_scaffold.dart';
@@ -25,10 +26,12 @@ class _FlightHolder {
 }
 
 Widget _app({required Widget home, List<NavigatorObserver>? observers}) {
-  return MaterialApp(
-    theme: CalmTheme.build(brightness: Brightness.light),
-    navigatorObservers: observers ?? [ComicCoverFlightObserver()],
-    home: home,
+  return ProviderScope(
+    child: MaterialApp(
+      theme: CalmTheme.build(brightness: Brightness.light),
+      navigatorObservers: observers ?? [ComicCoverFlightObserver()],
+      home: home,
+    ),
   );
 }
 

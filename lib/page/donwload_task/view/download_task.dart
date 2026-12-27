@@ -1,16 +1,15 @@
 import 'dart:async';
 
 import 'package:auto_route/annotations.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide Page;
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/object_box/model.dart';
+import 'package:zephyr/page/donwload_task/models/download_task_group.dart';
+import 'package:zephyr/page/donwload_task/provider/download_task_provider.dart';
 import 'package:zephyr/page/search/widget/searchable_list_scaffold.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
-import 'package:zephyr/page/donwload_task/bloc/dowload_task_bloc.dart';
-import 'package:zephyr/page/donwload_task/models/download_task_group.dart';
 import 'package:zephyr/service/download/download_queue_manager.dart';
 import 'package:zephyr/service/download/download_task_progress.dart';
 import 'package:zephyr/type/enum.dart';
@@ -23,12 +22,7 @@ class DownloadTaskPage extends StatelessWidget {
   const DownloadTaskPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => DowloadTaskBloc()..add(DowloadTaskEvent.started()),
-      child: const _DownloadTaskView(),
-    );
-  }
+  Widget build(BuildContext context) => const _DownloadTaskView();
 }
 
 enum _TaskSort {
@@ -102,7 +96,7 @@ class _DownloadTaskViewState extends ConsumerState<_DownloadTaskView> {
     BuildContext context, {
     required int count,
   }) async {
-    final bloc = context.read<DowloadTaskBloc>();
+    final notifier = ref.read(downloadTaskListProvider.notifier);
     final confirmed = await showCalmDialog<bool>(
       context,
       title: t.download.cancelAll,
@@ -130,13 +124,13 @@ class _DownloadTaskViewState extends ConsumerState<_DownloadTaskView> {
       ],
     );
     if (confirmed == true) {
-      bloc.add(const DowloadTaskEvent.cancelAll());
+      unawaited(notifier.cancelAll());
       showInfoToast(t.download.tasksCancelled);
     }
   }
 
   Future<void> _confirmClearCompleted(BuildContext context) async {
-    final bloc = context.read<DowloadTaskBloc>();
+    final notifier = ref.read(downloadTaskListProvider.notifier);
     final confirmed = await showCalmDialog<bool>(
       context,
       title: t.download.clearCompleted,
@@ -164,7 +158,7 @@ class _DownloadTaskViewState extends ConsumerState<_DownloadTaskView> {
       ],
     );
     if (confirmed == true) {
-      bloc.add(const DowloadTaskEvent.clearCompleted());
+      unawaited(notifier.clearCompleted());
       showInfoToast(t.download.completedCleared);
     }
   }
@@ -191,110 +185,102 @@ class _DownloadTaskViewState extends ConsumerState<_DownloadTaskView> {
       _TaskSort.title: t.download.sortComicName,
     };
 
-    return BlocBuilder<DowloadTaskBloc, DowloadTaskState>(
-      builder: (context, state) {
-        final queueTasks = state.when(
-          initial: () => const <DownloadTask>[],
-          loaded: (tasks, _) => tasks
+    final state = ref.watch(downloadTaskListProvider);
+    final queueTasks = state.loaded
+        ? state.tasks
               .where((task) => !_isCompleted(task) && !_isCancelled(task))
-              .toList(),
-        );
-        final serverCompleted = state.when(
-          initial: () => const <DownloadTask>[],
-          loaded: (tasks, _) => tasks.where(_isCompleted).toList(),
-        );
-        final hasCompleted =
-            _localCompleted.isNotEmpty || serverCompleted.isNotEmpty;
+              .toList()
+        : const <DownloadTask>[];
+    final serverCompleted = state.loaded
+        ? state.tasks.where(_isCompleted).toList()
+        : const <DownloadTask>[];
+    final hasCompleted =
+        _localCompleted.isNotEmpty || serverCompleted.isNotEmpty;
 
-        return SearchableListScaffold(
-          title: t.download.title,
-          maxContentWidth: 768,
-          actions: [
-            if (_tab == 0)
-              CalmIconButton(
-                icon: Icons.cancel_outlined,
-                tooltip: t.download.cancelAll,
-                onPressed: queueTasks.isNotEmpty
-                    ? () => _confirmCancelAll(context, count: queueTasks.length)
-                    : null,
-              ),
-            if (_tab == 1)
-              CalmIconButton(
-                icon: Icons.delete_sweep_outlined,
-                tooltip: t.download.clearCompleted,
-                onPressed: hasCompleted
-                    ? () => _confirmClearCompleted(context)
-                    : null,
-              ),
-          ],
-          builder: (context, query) => CalmControlledTabs(
-            length: 2,
-            index: _tab,
-            builder: (context, controller) => Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        CalmSegmentedTabBar<int>(
-                          controller: controller,
-                          options: [
-                            (
-                              value: 0,
-                              label: t.download.queue,
-                              icon: Icons.download_rounded,
-                            ),
-                            (
-                              value: 1,
-                              label: t.download.completed,
-                              icon: Icons.history_rounded,
-                            ),
-                          ],
-                          onChanged: (index) => setState(() => _tab = index),
+    return SearchableListScaffold(
+      title: t.download.title,
+      maxContentWidth: 768,
+      actions: [
+        if (_tab == 0)
+          CalmIconButton(
+            icon: Icons.cancel_outlined,
+            tooltip: t.download.cancelAll,
+            onPressed: queueTasks.isNotEmpty
+                ? () => _confirmCancelAll(context, count: queueTasks.length)
+                : null,
+          ),
+        if (_tab == 1)
+          CalmIconButton(
+            icon: Icons.delete_sweep_outlined,
+            tooltip: t.download.clearCompleted,
+            onPressed: hasCompleted
+                ? () => _confirmClearCompleted(context)
+                : null,
+          ),
+      ],
+      builder: (context, query) => CalmControlledTabs(
+        length: 2,
+        index: _tab,
+        builder: (context, controller) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    CalmSegmentedTabBar<int>(
+                      controller: controller,
+                      options: [
+                        (
+                          value: 0,
+                          label: t.download.queue,
+                          icon: Icons.download_rounded,
                         ),
-                        CalmSortMenu<_TaskSort>(
-                          label: labels[_tab == 0 ? _queueSort : _historySort]!,
-                          entries: [
-                            for (final sort in _TaskSort.values)
-                              CalmPopupMenuEntry.item(
-                                value: sort,
-                                label: labels[sort]!,
-                                icon: sort.icon,
-                              ),
-                          ],
-                          onSelected: (sort) => setState(() {
-                            if (_tab == 0) {
-                              _queueSort = sort;
-                            } else {
-                              _historySort = sort;
-                            }
-                          }),
+                        (
+                          value: 1,
+                          label: t.download.completed,
+                          icon: Icons.history_rounded,
                         ),
                       ],
+                      onChanged: (index) => setState(() => _tab = index),
                     ),
-                  ),
+                    CalmSortMenu<_TaskSort>(
+                      label: labels[_tab == 0 ? _queueSort : _historySort]!,
+                      entries: [
+                        for (final sort in _TaskSort.values)
+                          CalmPopupMenuEntry.item(
+                            value: sort,
+                            label: labels[sort]!,
+                            icon: sort.icon,
+                          ),
+                      ],
+                      onSelected: (sort) => setState(() {
+                        if (_tab == 0) {
+                          _queueSort = sort;
+                        } else {
+                          _historySort = sort;
+                        }
+                      }),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: state.when(
-                    initial: () => const Center(child: CalmLoading()),
-                    loaded: (tasks, _) => TabBarView(
+              ),
+            ),
+            Expanded(
+              child: !state.loaded
+                  ? const Center(child: CalmLoading())
+                  : TabBarView(
                       controller: controller,
                       physics: const NeverScrollableScrollPhysics(),
                       children: [
                         _TaskList(
                           key: const ValueKey('download-queue-tab'),
-                          tasks: tasks
-                              .where(
-                                (task) =>
-                                    !_isCompleted(task) && !_isCancelled(task),
-                              )
-                              .toList(),
+                          tasks: queueTasks,
                           sort: _queueSort,
                           query: query,
                         ),
@@ -312,13 +298,10 @@ class _DownloadTaskViewState extends ConsumerState<_DownloadTaskView> {
                         ),
                       ],
                     ),
-                  ),
-                ),
-              ],
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
   }
 }
@@ -609,7 +592,7 @@ class _TaskListState extends State<_TaskList>
 }
 
 /// 单本漫画的下载分组卡片：头部概览 + 可展开的章节明细。
-class _ComicDownloadGroupCard extends StatelessWidget {
+class _ComicDownloadGroupCard extends ConsumerWidget {
   const _ComicDownloadGroupCard({
     super.key,
     required this.group,
@@ -624,7 +607,7 @@ class _ComicDownloadGroupCard extends StatelessWidget {
   final bool history;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
     final m = context.calmMetrics;
     return Padding(
@@ -652,11 +635,12 @@ class _ComicDownloadGroupCard extends StatelessWidget {
                       size: m.isMobile ? 30 : 26,
                       iconSize: m.isMobile ? 16 : 14,
                       onPressed: () {
-                        final bloc = context.read<DowloadTaskBloc>();
-                        bloc.add(
-                          DowloadTaskEvent.tasksDeleted(
-                            group.tasks.map((task) => task.id).toList(),
-                          ),
+                        unawaited(
+                          ref
+                              .read(downloadTaskListProvider.notifier)
+                              .deleteTasks(
+                                group.tasks.map((task) => task.id).toList(),
+                              ),
                         );
                         showInfoToast(t.download.taskDeleted);
                       },
@@ -667,7 +651,7 @@ class _ComicDownloadGroupCard extends StatelessWidget {
                       tooltip: t.download.cancelGroup,
                       size: m.isMobile ? 30 : 26,
                       iconSize: m.isMobile ? 16 : 14,
-                      onPressed: () => _confirmCancelGroup(context),
+                      onPressed: () => _confirmCancelGroup(context, ref),
                     ),
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -808,8 +792,8 @@ class _ComicDownloadGroupCard extends StatelessWidget {
     return (t.download.statusWaiting, CalmBadgeTone.warning);
   }
 
-  Future<void> _confirmCancelGroup(BuildContext context) async {
-    final bloc = context.read<DowloadTaskBloc>();
+  Future<void> _confirmCancelGroup(BuildContext context, WidgetRef ref) async {
+    final notifier = ref.read(downloadTaskListProvider.notifier);
     final title = group.comicName.trim().isEmpty
         ? group.comicId
         : group.comicName;
@@ -843,10 +827,8 @@ class _ComicDownloadGroupCard extends StatelessWidget {
       ],
     );
     if (confirmed == true) {
-      bloc.add(
-        DowloadTaskEvent.groupCancelled(
-          group.tasks.map((task) => task.id).toList(),
-        ),
+      unawaited(
+        notifier.cancelGroup(group.tasks.map((task) => task.id).toList()),
       );
       showInfoToast(t.download.tasksCancelled);
     }
@@ -992,13 +974,13 @@ class _GroupCoverState extends State<_GroupCover> {
 }
 
 /// 单章节任务行：状态图标 + 标题 + 进度/失败详情 + 行内操作。
-class _ChapterTaskRow extends StatelessWidget {
+class _ChapterTaskRow extends ConsumerWidget {
   const _ChapterTaskRow({super.key, required this.task});
 
   final DownloadTask task;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
     final m = context.calmMetrics;
     final payload = readTaskPayload(task);
@@ -1116,7 +1098,7 @@ class _ChapterTaskRow extends StatelessWidget {
               tooltip: t.download.cancelTask,
               size: m.isMobile ? 30 : 26,
               iconSize: m.isMobile ? 16 : 14,
-              onPressed: () => _confirmCancelChapter(context),
+              onPressed: () => _confirmCancelChapter(context, ref),
             )
           else ...[
             if (failed)
@@ -1125,8 +1107,10 @@ class _ChapterTaskRow extends StatelessWidget {
                 tooltip: t.common.retry,
                 size: m.isMobile ? 30 : 26,
                 iconSize: m.isMobile ? 16 : 14,
-                onPressed: () => context.read<DowloadTaskBloc>().add(
-                  DowloadTaskEvent.taskRetried(task.id),
+                onPressed: () => unawaited(
+                  ref
+                      .read(downloadTaskListProvider.notifier)
+                      .retryTask(task.id),
                 ),
               ),
             CalmIconButton(
@@ -1135,8 +1119,10 @@ class _ChapterTaskRow extends StatelessWidget {
               size: m.isMobile ? 30 : 26,
               iconSize: m.isMobile ? 16 : 14,
               onPressed: () {
-                context.read<DowloadTaskBloc>().add(
-                  DowloadTaskEvent.taskDeleted(task.id),
+                unawaited(
+                  ref
+                      .read(downloadTaskListProvider.notifier)
+                      .deleteTask(task.id),
                 );
                 showInfoToast(t.download.taskDeleted);
               },
@@ -1163,8 +1149,11 @@ class _ChapterTaskRow extends StatelessWidget {
     return c.warning;
   }
 
-  Future<void> _confirmCancelChapter(BuildContext context) async {
-    final bloc = context.read<DowloadTaskBloc>();
+  Future<void> _confirmCancelChapter(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final notifier = ref.read(downloadTaskListProvider.notifier);
     final chapterTitle = readTaskPayload(task)?.chapterRef.title.trim() ?? '';
     final targetLabel = chapterTitle.isEmpty
         ? task.comicName
@@ -1196,7 +1185,7 @@ class _ChapterTaskRow extends StatelessWidget {
       ],
     );
     if (confirmed == true) {
-      bloc.add(DowloadTaskEvent.taskCancelled(task.id));
+      unawaited(notifier.cancelTask(task.id));
     }
   }
 }

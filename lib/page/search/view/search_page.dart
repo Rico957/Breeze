@@ -1,13 +1,12 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide SearchBar;
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
+import 'package:zephyr/page/search/view/search_scheme_renderer.dart';
 import 'package:zephyr/ui/ui.dart';
 
-import 'package:zephyr/page/search/view/search_scheme_renderer.dart';
-
 @RoutePage()
-class SearchPage extends StatelessWidget {
+class SearchPage extends StatefulWidget {
   final SearchStates searchState;
   final bool aggregateMode;
 
@@ -18,49 +17,28 @@ class SearchPage extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return MultiBlocProvider(
-      providers: [BlocProvider(create: (_) => SearchCubit(searchState))],
-      child: _SearchPageContent(
-        searchState: searchState,
-        aggregateMode: aggregateMode,
-      ),
-    );
-  }
+  State<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageContent extends StatefulWidget {
-  final SearchStates searchState;
-  final bool aggregateMode;
-
-  const _SearchPageContent({
-    required this.searchState,
-    required this.aggregateMode,
-  });
-
-  @override
-  State<_SearchPageContent> createState() => _SearchPageState();
-}
-
-class _SearchPageState extends State<_SearchPageContent> {
+class _SearchPageState extends State<SearchPage> {
+  late final String _sessionId;
   late final SearchSchemeRenderer _renderer;
 
   @override
   void initState() {
     super.initState();
+    _sessionId = createSearchSession(widget.searchState);
     _renderer = SearchSchemeRenderer(aggregateMode: widget.aggregateMode);
   }
 
   @override
-  void dispose() {
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: context.calm.bg,
-      body: SafeArea(child: _renderer.build()),
+    return ProviderScope(
+      overrides: [currentSearchSessionIdProvider.overrideWithValue(_sessionId)],
+      child: Scaffold(
+        backgroundColor: context.calm.bg,
+        body: SafeArea(child: _renderer.build()),
+      ),
     );
   }
 }

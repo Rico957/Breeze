@@ -1,5 +1,4 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
@@ -8,10 +7,10 @@ import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/provider/plugin_registry_provider.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/page/search/widget/searchable_list_scaffold.dart';
-import 'package:zephyr/page/search_bookmark/cubit/search_bookmark_cubit.dart';
-import 'package:zephyr/page/search_result/bloc/search_bloc.dart';
+import 'package:zephyr/page/search_bookmark/provider/search_bookmark_provider.dart';
+import 'package:zephyr/page/search_result/provider/search_result_provider.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/widgets/comic_entry/models/models.dart';
@@ -43,12 +42,7 @@ class SearchBookmarkPage extends StatelessWidget {
   const SearchBookmarkPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => SearchBookmarkCubit()..loadAll(),
-      child: const _SearchBookmarkView(),
-    );
-  }
+  Widget build(BuildContext context) => const _SearchBookmarkView();
 }
 
 class _SearchBookmarkView extends ConsumerWidget {
@@ -56,7 +50,9 @@ class _SearchBookmarkView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final total = context.watch<SearchBookmarkCubit>().state.items.length;
+    final total = ref.watch(
+      searchBookmarkProvider.select((s) => s.items.length),
+    );
 
     return SearchableListScaffold(
       title: t.searchBookmark.title,
@@ -74,19 +70,20 @@ class _SearchBookmarkView extends ConsumerWidget {
   }
 
   Future<void> _openFilter(BuildContext context, WidgetRef ref) async {
-    final bookmarkCubit = context.read<SearchBookmarkCubit>();
+    final bookmarkState = ref.read(searchBookmarkProvider);
+    final bookmarkCubit = ref.read(searchBookmarkProvider.notifier);
     final names = {
-      for (final s in bookmarkCubit.state.availableSources)
+      for (final s in bookmarkState.availableSources)
         s: ref.read(pluginRegistryProvider).pluginName(s),
     };
-    // 弹窗内的可变草稿：主体改它，点应用时才回写 cubit。
+    // 弹窗内的可变草稿：主体改它，点应用时才回写 notifier。
     final draft = _BookmarkFilterDraft(
-      ascending: bookmarkCubit.state.sortAscending,
-      sources: Set<String>.from(bookmarkCubit.state.selectedSources),
+      ascending: bookmarkState.sortAscending,
+      sources: Set<String>.from(bookmarkState.selectedSources),
       probePages: ref
           .read(globalSettingNotifierProvider)
           .searchBookmarkProbePages,
-      availableSources: bookmarkCubit.state.availableSources,
+      availableSources: bookmarkState.availableSources,
       sourceNames: names,
     );
 
@@ -279,40 +276,37 @@ class _BookmarkFilterResult {
   final int probePages;
 }
 
-class _BookmarkList extends StatelessWidget {
+class _BookmarkList extends ConsumerWidget {
   const _BookmarkList({required this.query});
   final String query;
 
   @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<SearchBookmarkCubit, SearchBookmarkState>(
-      builder: (context, state) {
-        switch (state.status) {
-          case SearchBookmarkStatus.initial:
-          case SearchBookmarkStatus.loading:
-            return const Center(child: CalmLoading());
-          case SearchBookmarkStatus.failure:
-            return ErrorView(
-              errorMessage: state.result,
-              onRetry: () => context.read<SearchBookmarkCubit>().loadAll(),
-            );
-          case SearchBookmarkStatus.success:
-            final visible = state.visibleItems(query);
-            if (visible.isEmpty) {
-              return _BookmarkEmptyView(filtered: state.items.isNotEmpty);
-            }
-            return ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-              itemCount: visible.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final item = visible[index];
-                return _BookmarkRow(key: ValueKey(item.uniqueKey), item: item);
-              },
-            ).withWindowsWheel();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(searchBookmarkProvider);
+    switch (state.status) {
+      case SearchBookmarkStatus.initial:
+      case SearchBookmarkStatus.loading:
+        return const Center(child: CalmLoading());
+      case SearchBookmarkStatus.failure:
+        return ErrorView(
+          errorMessage: state.result,
+          onRetry: () => ref.read(searchBookmarkProvider.notifier).loadAll(),
+        );
+      case SearchBookmarkStatus.success:
+        final visible = state.visibleItems(query);
+        if (visible.isEmpty) {
+          return _BookmarkEmptyView(filtered: state.items.isNotEmpty);
         }
-      },
-    );
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+          itemCount: visible.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (context, index) {
+            final item = visible[index];
+            return _BookmarkRow(key: ValueKey(item.uniqueKey), item: item);
+          },
+        ).withWindowsWheel();
+    }
   }
 }
 
@@ -496,7 +490,10 @@ class _BookmarkRow extends StatelessWidget {
     if (confirmed != true || !context.mounted) {
       return;
     }
-    await context.read<SearchBookmarkCubit>().remove(item);
+    await ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(searchBookmarkProvider.notifier).remove(item);
     if (context.mounted) {
       showSuccessToast(t.searchBookmark.deleted);
     }

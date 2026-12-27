@@ -1,9 +1,10 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comic_list/cubit/comic_list_cubit.dart';
 import 'package:zephyr/page/comic_list/models/comic_list_scene.dart';
+import 'package:zephyr/page/comic_list/provider/comic_list_provider.dart';
 import 'package:zephyr/page/comic_list/scene_filter/plugin_list_filter_dialog.dart';
 import 'package:zephyr/page/comic_list/scene_filter/plugin_list_filter_schema.dart';
 import 'package:zephyr/page/comic_list/view/plugin_paged_comic_list_view.dart';
@@ -17,20 +18,17 @@ import 'package:zephyr/widgets/error_view.dart';
 
 /// tab 内容：scene 走 ComicList 现成渲染管线（无独立 Scaffold/AppBar），
 /// page 走 DiscoverSchemeRenderer。
-///
-/// 同插件内切 tab 保活（`AutomaticKeepAliveClientMixin`）；
-/// 切插件时外层 key 带 pluginId，整棵子树重建，保活状态一起扔掉。
 class PluginHomeTabBody extends ConsumerStatefulWidget {
   const PluginHomeTabBody({
     super.key,
     required this.pluginId,
     required this.tab,
-    this.sceneCubit,
+    this.sceneSessionId,
   });
 
   final String pluginId;
   final PluginHomeTab tab;
-  final ComicListCubit? sceneCubit;
+  final String? sceneSessionId;
 
   @override
   ConsumerState<PluginHomeTabBody> createState() => _PluginHomeTabBodyState();
@@ -45,9 +43,9 @@ class _PluginHomeTabBodyState extends ConsumerState<PluginHomeTabBody>
   Widget build(BuildContext context) {
     super.build(context);
     final scene = widget.tab.scene;
-    final sceneCubit = widget.sceneCubit;
-    if (scene != null && sceneCubit != null) {
-      return _PluginHomeSceneBody(scene: scene, cubit: sceneCubit);
+    final sessionId = widget.sceneSessionId;
+    if (scene != null && sessionId != null) {
+      return _PluginHomeSceneBody(scene: scene, sessionId: sessionId);
     }
     if (scene != null) {
       return const _CalmBooting();
@@ -57,22 +55,15 @@ class _PluginHomeTabBodyState extends ConsumerState<PluginHomeTabBody>
 }
 
 class _PluginHomeSceneBody extends ConsumerWidget {
-  const _PluginHomeSceneBody({required this.scene, required this.cubit});
+  const _PluginHomeSceneBody({required this.scene, required this.sessionId});
 
   final ComicListScene scene;
-  final ComicListCubit cubit;
+  final String sessionId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return BlocProvider.value(
-      value: cubit,
-      child: BlocBuilder<ComicListCubit, ComicListState>(
-        builder: (context, state) => _buildBody(context, ref, state),
-      ),
-    );
-  }
-
-  Widget _buildBody(BuildContext context, WidgetRef ref, ComicListState state) {
+    final provider = comicListProvider(sessionId);
+    final state = ref.watch(provider);
     final from = state.currentFrom;
     if (from.isEmpty) {
       return _missingSource();
@@ -84,7 +75,7 @@ class _PluginHomeSceneBody extends ConsumerWidget {
       return ErrorView(
         errorMessage: state.sceneError!,
         loginPluginId: state.sceneLoginPluginId,
-        onRetry: () => cubit.reload(),
+        onRetry: () => unawaited(ref.read(provider.notifier).reload()),
       );
     }
     if (state.requiresFilter &&
@@ -98,7 +89,7 @@ class _PluginHomeSceneBody extends ConsumerWidget {
       return ErrorView(
         errorMessage: state.filterError!,
         loginPluginId: state.filterLoginPluginId,
-        onRetry: () => cubit.loadFilter(),
+        onRetry: () => unawaited(ref.read(provider.notifier).loadFilter()),
       );
     }
     final loadedScene = state.scene;
@@ -120,7 +111,7 @@ class _PluginHomeSceneBody extends ConsumerWidget {
       pluginId: from,
       fnPath: request.fnPath,
       initialPage: state.startPage,
-      onPageChanged: cubit.updateCurrentPage,
+      onPageChanged: ref.read(provider.notifier).updateCurrentPage,
       coreBuilder: (page) => {...listCore, 'page': page},
       externBuilder: (_) => listExtern,
       suppressNeedLoginEvent: true,
@@ -163,7 +154,6 @@ class _PluginHomePageBody extends StatelessWidget {
   }
 }
 
-/// scene 尚未就绪 / 缺数据源时的轻盈空态。
 Widget _missingSource() {
   return Center(
     child: ConstrainedBox(
@@ -176,7 +166,6 @@ Widget _missingSource() {
   );
 }
 
-/// scene cubit 尚未注册时的启动占位（避免裸转圈）。
 class _CalmBooting extends StatelessWidget {
   const _CalmBooting();
 
@@ -186,34 +175,33 @@ class _CalmBooting extends StatelessWidget {
   }
 }
 
-/// 打开 tab 对应 filter 对话框（每个 tab 独立 cubit，右上联动每个 tab 独立）。
+/// 打开 tab 对应 filter 对话框。
 Future<void> openPluginHomeFilterDialog(
   BuildContext context,
-  ComicListCubit cubit,
+  WidgetRef ref,
+  String sessionId,
 ) async {
-  if (cubit.state.requiresFilter && !cubit.state.hasResolvedFilter) {
-    await cubit.loadFilter();
+  final provider = comicListProvider(sessionId);
+  final notifier = ref.read(provider.notifier);
+  var current = ref.read(provider);
+  if (current.requiresFilter && !current.hasResolvedFilter) {
+    await notifier.loadFilter();
   }
-  if (!context.mounted) {
-    return;
-  }
-  final bundle = cubit.state.filterBundle;
-  if (cubit.state.requiresFilter && bundle == null) {
-    return;
-  }
+  if (!context.mounted) return;
+  current = ref.read(provider);
+  final bundle = current.filterBundle;
+  if (current.requiresFilter && bundle == null) return;
   final result = await PluginListFilterDialog.show(
     context,
     scheme:
         bundle?.scheme ?? const PluginListFilterSchema(title: '', fields: []),
-    initialSelections: cubit.state.filterSelections.isNotEmpty
-        ? cubit.state.filterSelections
+    initialSelections: current.filterSelections.isNotEmpty
+        ? current.filterSelections
         : (bundle?.defaultSelections ?? const <String, String>{}),
-    currentPage: cubit.state.currentPage,
+    currentPage: current.currentPage,
   );
-  if (result == null || !context.mounted) {
-    return;
-  }
-  cubit.applyFilterResult(
+  if (result == null || !context.mounted) return;
+  notifier.applyFilterResult(
     selections: result.selections,
     jumpPage: result.jumpPage,
   );

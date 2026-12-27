@@ -1,10 +1,8 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 import 'package:zephyr/database/database.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/util/storage/get_path.dart';
@@ -74,7 +72,10 @@ bool hasLegacyObjectBoxDatabase(String dbRoot) {
   return false;
 }
 
-Future<void> ensureCompatibleMigration(BuildContext context) async {
+Future<void> ensureCompatibleMigration(
+  BuildContext context, {
+  ValueChanged<String>? onStatus,
+}) async {
   try {
     final dbRoot = await getDbPath();
     if (!hasLegacyObjectBoxDatabase(dbRoot)) {
@@ -90,7 +91,7 @@ Future<void> ensureCompatibleMigration(BuildContext context) async {
 
     if (version == 'v1' || version == 'v2') {
       if (context.mounted) {
-        context.read<StringSelectCubit>().setDate('数据迁移中，请耐心等待');
+        onStatus?.call('数据迁移中，请耐心等待');
       }
     }
 

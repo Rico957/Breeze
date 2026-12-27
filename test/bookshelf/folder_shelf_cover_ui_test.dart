@@ -1,4 +1,3 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,9 +5,8 @@ import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/model/comic_info_meta.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_bloc.dart';
-import 'package:zephyr/page/bookshelf/cubit/bookshelf_search_cubit.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/service/comic_folder_service.dart';
 import 'package:zephyr/page/bookshelf/service/comic_link_service.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_item.dart';
@@ -48,20 +46,10 @@ void main() {
     addTearDown(LocaleSettings.useDeviceLocale);
     final global = resetGlobalSettingForTest();
     await tester.pumpWidget(
-      ProviderScope(
-        child: MultiBlocProvider(
-          providers: [
-            BlocProvider<BookshelfSearchCubit>(
-              create: (_) => BookshelfSearchCubit(),
-            ),
-          ],
-          child: const MaterialApp(
-            home: Scaffold(
-              body: FolderShelfPage(
-                mode: ShelfPageMode.favorite,
-                isActive: true,
-              ),
-            ),
+      const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: FolderShelfPage(mode: ShelfPageMode.favorite, isActive: true),
           ),
         ),
       ),
@@ -120,8 +108,13 @@ void main() {
     await waitFor(tester, () => cover.evaluate().isNotEmpty, description: '封面');
     final original = tester.state(cover);
     final origin = tester.getTopLeft(cover);
-    final bloc = tester.element(cover).read<FolderShelfBloc>();
-    bloc.add(const FolderShelfCreateFolder('Before'));
+    final container = ProviderScope.containerOf(
+      tester.element(cover),
+      listen: false,
+    );
+    final _ = container
+        .read(folderShelfProvider(ShelfPageMode.favorite).notifier)
+        .createFolder('Before');
     await waitFor(
       tester,
       () => find.text('Before').evaluate().isNotEmpty,

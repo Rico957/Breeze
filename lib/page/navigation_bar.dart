@@ -11,7 +11,7 @@ import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/provider/plugin_registry_provider.dart';
 import 'package:zephyr/provider/search_subscription_provider.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/service/download/download_queue_manager.dart';
 import 'package:zephyr/service/lifecycle/foreground_task/foreground_task_service.dart';
 import 'package:zephyr/service/lifecycle/ios_background_keep_alive_service.dart';

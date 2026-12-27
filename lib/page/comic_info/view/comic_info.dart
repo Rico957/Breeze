@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_sticky_header/flutter_sticky_header.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +13,6 @@ import 'package:zephyr/config/client_mode/app_client_mode.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/config/router/router.dart';
 import 'package:zephyr/config/router/router.gr.dart' show ComicEditRoute;
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/page/comic_edit/method/comic_edit_service.dart';
@@ -67,21 +65,8 @@ class ComicInfoPage extends StatelessWidget {
     // 本地导入的漫画没有插件详情接口，统一按下载入口处理：
     // 详情、章节与阅读都直接读本地下载记录。
     final resolvedType = resolveLocalComicEntryType(resolvedFrom, type);
-    final detail = MultiBlocProvider(
-      providers: [
-        BlocProvider(create: (_) => StringSelectCubit()),
-        BlocProvider(
-          create: (context) =>
-              GetComicInfoBloc(context.read<StringSelectCubit>())..add(
-                GetComicInfoEvent(
-                  comicId: comicId,
-                  from: resolvedFrom,
-                  type: resolvedType,
-                  extern: extern,
-                ),
-              ),
-        ),
-      ],
+    final detail = ProviderScope(
+      overrides: buildComicInfoScopeOverrides(),
       child: _ComicInfo(
         coverFlight: coverFlight,
         comicId: comicId,
@@ -145,7 +130,9 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
   bool _isReversed = false;
   String _title = "";
   late final EpisodeDownloadController _dlController =
-      EpisodeDownloadController();
+      EpisodeDownloadController(
+        container: ProviderScope.containerOf(context, listen: false),
+      );
   final ScrollController _scrollController = CalmScrollController();
   final ValueNotifier<bool> _scrolledPastHero = ValueNotifier<bool>(false);
   // 已折叠的章节组（存组标题 key）。默认全展开；漫画切换时清空。
@@ -199,6 +186,19 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
         .bookshelfSetting
         .reverseChapters;
     _scrollController.addListener(_onScroll);
+    Future.microtask(() {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(comicInfoProvider.notifier)
+            .load(
+              comicId: widget.comicId,
+              from: widget.from,
+              type: _type,
+              extern: widget.extern,
+            ),
+      );
+    });
   }
 
   void _onScroll() {
@@ -246,6 +246,18 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
   Widget build(BuildContext context) {
     super.build(context);
     final c = context.calm;
+    ref.listen<GetComicInfoStatus>(comicInfoProvider.select((s) => s.status), (
+      before,
+      after,
+    ) {
+      if (before != after && after == GetComicInfoStatus.success) {
+        if (_instant) {
+          _reveal.value = 1;
+        } else {
+          _reveal.forward(from: 0);
+        }
+      }
+    });
     return Scaffold(
       backgroundColor: c.bg,
       appBar: CalmStatusBar(color: c.surface),
@@ -257,18 +269,9 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
             Expanded(
               child: Stack(
                 children: [
-                  BlocConsumer<GetComicInfoBloc, GetComicInfoState>(
-                    listenWhen: (before, after) =>
-                        before.status != after.status &&
-                        after.status == GetComicInfoStatus.success,
-                    listener: (_, _) {
-                      if (_instant) {
-                        _reveal.value = 1;
-                      } else {
-                        _reveal.forward(from: 0);
-                      }
-                    },
-                    builder: (context, state) {
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final state = ref.watch(comicInfoProvider);
                       switch (state.status) {
                         case GetComicInfoStatus.initial:
                           return _loadingDetail(context);
@@ -304,13 +307,15 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
                               error: state.result.toString(),
                             ),
                             onRetry: () {
-                              context.read<GetComicInfoBloc>().add(
-                                GetComicInfoEvent(
-                                  comicId: _comicId,
-                                  from: widget.from,
-                                  type: _type,
-                                  extern: widget.extern,
-                                ),
+                              unawaited(
+                                ref
+                                    .read(comicInfoProvider.notifier)
+                                    .load(
+                                      comicId: _comicId,
+                                      from: widget.from,
+                                      type: _type,
+                                      extern: widget.extern,
+                                    ),
                               );
                             },
                           );
@@ -322,7 +327,7 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
                             state.comicInfo,
                             state.allInfo!,
                           );
-                          // 已读集合由 bloc 订阅数据库变更维护，这里只消费。
+                          // 已读集合由 notifier 订阅数据库变更维护，这里只消费。
                           final body = _infoView(
                             state.allInfo!,
                             state.localCollected,
@@ -332,19 +337,18 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
                       }
                     },
                   ),
-                  BlocBuilder<
-                    EpisodeDownloadStatusCubit,
-                    EpisodeDownloadStatusState
-                  >(
-                    bloc: _dlController.statusCubit,
-                    builder: (context, _) =>
-                        BlocBuilder<EpisodeSelectionCubit, int>(
-                          bloc: _dlController.selectionCubit,
-                          builder: (context, _) => _SelectionActionBar(
-                            controller: _dlController,
-                            isDownloadType: _type == ComicEntryType.download,
-                          ),
-                        ),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      ref.watch(episodeSelectionProvider);
+                      if (!_dlController.selectionMode) {
+                        return const SizedBox.shrink();
+                      }
+                      ref.watch(episodeDownloadStatusProvider);
+                      return _SelectionActionBar(
+                        controller: _dlController,
+                        isDownloadType: _type == ComicEntryType.download,
+                      );
+                    },
                   ),
                 ],
               ),
@@ -360,12 +364,10 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
           )
           ? FloatingActionButtonLocation.startFloat
           : FloatingActionButtonLocation.endFloat,
-      floatingActionButton: BlocBuilder<EpisodeSelectionCubit, int>(
-        bloc: _dlController.selectionCubit,
-        builder: (context, _) {
-          final status = context.select<GetComicInfoBloc, GetComicInfoStatus>(
-            (bloc) => bloc.state.status,
-          );
+      floatingActionButton: Consumer(
+        builder: (context, ref, _) {
+          ref.watch(episodeSelectionProvider);
+          final status = ref.watch(comicInfoProvider.select((s) => s.status));
 
           if (status == GetComicInfoStatus.failure ||
               _dlController.selectionMode) {
@@ -375,22 +377,19 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
             MediaQuery.sizeOf(context).width,
           );
           Widget buildReadFab() {
-            return BlocBuilder<StringSelectCubit, String>(
-              builder: (context, stringSelectDate) {
-                return _ReadActionButton(
-                  hasHistory: stringSelectDate.isNotEmpty,
-                  activation: _contentOpacity,
-                  onPressed: status == GetComicInfoStatus.success
-                      ? () => goToComicRead(
-                          context,
-                          _comicId,
-                          widget.type,
-                          comicInfoDyn,
-                          widget.from,
-                        )
-                      : null,
-                );
-              },
+            final hasHistory = ref.watch(comicHasHistorySummaryProvider);
+            return _ReadActionButton(
+              hasHistory: hasHistory,
+              activation: _contentOpacity,
+              onPressed: status == GetComicInfoStatus.success
+                  ? () => goToComicRead(
+                      context,
+                      _comicId,
+                      widget.type,
+                      comicInfoDyn,
+                      widget.from,
+                    )
+                  : null,
             );
           }
 
@@ -435,14 +434,11 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
         (state) => state.isFollowing(widget.from, _comicId),
       ),
     );
+    final title = ref.watch(
+      comicInfoProvider.select((s) => s.allInfo?.comicInfo.title),
+    );
     return CalmAppBar(
-      title: convertChineseForDisplay(
-        context.select<GetComicInfoBloc, String?>(
-              (bloc) => bloc.state.allInfo?.comicInfo.title,
-            ) ??
-            widget.coverFlight?.title ??
-            '',
-      ),
+      title: convertChineseForDisplay(title ?? widget.coverFlight?.title ?? ''),
       onBack: () => context.pop(),
       actions: [
         CalmIconButton(
@@ -562,10 +558,9 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
                       desktopDetails: wide ? details : null,
                       desktopPrimaryAction: wide
                           ? _ReadActionButton(
-                              hasHistory: context
-                                  .watch<StringSelectCubit>()
-                                  .state
-                                  .isNotEmpty,
+                              hasHistory: ref.watch(
+                                comicHasHistorySummaryProvider,
+                              ),
                               expand: true,
                             )
                           : null,
@@ -688,9 +683,9 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
                 ))
         : null;
 
-    return BlocSelector<StringSelectCubit, String, bool>(
-      selector: (state) => state.isNotEmpty,
-      builder: (context, hasHistory) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final hasHistory = ref.watch(comicHasHistorySummaryProvider);
         void startRead() =>
             goToComicRead(context, _comicId, _type, comicInfoDyn, widget.from);
         final operationBar = showOperationActions
@@ -718,13 +713,15 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
                 .bookshelfSetting
                 .reverseChapters;
 
-            context.read<GetComicInfoBloc>().add(
-              GetComicInfoEvent(
-                comicId: _comicId,
-                from: widget.from,
-                type: _type,
-                extern: widget.extern,
-              ),
+            unawaited(
+              ref
+                  .read(comicInfoProvider.notifier)
+                  .load(
+                    comicId: _comicId,
+                    from: widget.from,
+                    type: _type,
+                    extern: widget.extern,
+                  ),
             );
           },
           child: CustomScrollView(
@@ -859,28 +856,20 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
 
         if (!showPreview) return refreshable;
 
-        return BlocProvider(
+        return ProviderScope(
           key: ValueKey('preview:${widget.from}:$_comicId'),
-          create: (_) => ComicPreviewBloc(
-            comicId: _comicId,
-            from: widget.from,
-            capability: previewCapability,
-            extern: widget.extern ?? const <String, dynamic>{},
-          )..add(const LoadComicPreview()),
-          child: Builder(
-            builder: (context) => NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification.metrics.pixels >=
-                    notification.metrics.maxScrollExtent * 0.9) {
-                  context.read<ComicPreviewBloc>().add(
-                    const LoadComicPreview(loadMore: true),
-                  );
-                }
-                return false;
-              },
-              child: refreshable,
+          overrides: [
+            comicPreviewConfigProvider.overrideWithValue(
+              ComicPreviewConfig(
+                comicId: _comicId,
+                from: widget.from,
+                capability: previewCapability,
+                extern: widget.extern ?? const <String, dynamic>{},
+              ),
             ),
-          ),
+            comicPreviewProvider.overrideWith(ComicPreview.new),
+          ],
+          child: _ComicPreviewScrollTrigger(child: refreshable),
         );
       },
     );
@@ -1021,13 +1010,15 @@ class _ComicInfoState extends ConsumerState<_ComicInfo>
       ComicEditRoute(from: widget.from, comicId: _comicId),
     );
     if (!mounted) return;
-    context.read<GetComicInfoBloc>().add(
-      GetComicInfoEvent(
-        comicId: _comicId,
-        from: widget.from,
-        type: _type,
-        extern: widget.extern,
-      ),
+    unawaited(
+      ref
+          .read(comicInfoProvider.notifier)
+          .load(
+            comicId: _comicId,
+            from: widget.from,
+            type: _type,
+            extern: widget.extern,
+          ),
     );
   }
 
@@ -2030,6 +2021,44 @@ class _ReadActionButton extends ConsumerWidget {
             : activation,
         onPressed: onPressed,
       ),
+    );
+  }
+}
+
+class _ComicPreviewScrollTrigger extends ConsumerStatefulWidget {
+  const _ComicPreviewScrollTrigger({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_ComicPreviewScrollTrigger> createState() =>
+      _ComicPreviewScrollTriggerState();
+}
+
+class _ComicPreviewScrollTriggerState
+    extends ConsumerState<_ComicPreviewScrollTrigger> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted) return;
+      unawaited(ref.read(comicPreviewProvider.notifier).load());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.pixels >=
+            notification.metrics.maxScrollExtent * 0.9) {
+          unawaited(
+            ref.read(comicPreviewProvider.notifier).load(loadMore: true),
+          );
+        }
+        return false;
+      },
+      child: widget.child,
     );
   }
 }

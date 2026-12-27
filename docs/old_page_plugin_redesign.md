@@ -28,7 +28,7 @@
 8. **加载时机**：删掉现在的固定等一段时间（2s 延迟 hack），改为 init 结束后就开始尝试加载。
 9. **选中记忆**：记录最后选择的是哪一个插件，第一页和第二页独立记录，存本机（`SharedPreferences` 之类），不进 ObjectBox。
 10. **全新界面**：原本的 `OldHomePage / OldRankingPage` 界面不用，新设计两个界面（文件/路由重建，不复用旧 widget）。
-11. **getInfo 全局化**：`fetch` 成功 / 缓存失效时 service 广播 `infoStream/infoErrorStream`，全局 `PluginRegistryCubit.state` 收 `plugins + infos + infoErrors`。所有 UI（discover 卡片、书架/搜索/聚合/详情的插件名、新两页候选、选择器图标）一律订阅全局，不再各自 `getCachedPluginInfo` + 本地缓存。插件更新后新功能自动显示，无需手动刷新。失败态也进全局（`infoErrors`，成功清除），discover 的 error + 重试保留。
+11. **getInfo 全局化**：`fetch` 成功 / 缓存失效时 service 广播 `infoStream/infoErrorStream`，全局 `pluginRegistryProvider`（`PluginRegistryState`）收 `plugins + infos + infoErrors`。所有 UI（discover 卡片、书架/搜索/聚合/详情的插件名、新两页候选、选择器图标）一律订阅全局，不再各自 `getCachedPluginInfo` + 本地缓存。插件更新后新功能自动显示，无需手动刷新。失败态也进全局（`infoErrors`，成功清除），discover 的 error + 重试保留。
 ## 4. 删除清单（新 app 切过去时）
 
 - `_OldHomePanelA/B`、`_InlineLatestList`、`_FunctionSection` 硬编码（`hotSearch / navigation / recommend / getLatestData`）。

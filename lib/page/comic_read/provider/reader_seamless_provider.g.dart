@@ -65,7 +65,7 @@ final class ReaderSeamlessProvider
   }
 }
 
-String _$readerSeamlessHash() => r'885440b3cae62008a4c9bde4667574debee5ff16';
+String _$readerSeamlessHash() => r'03dba2169ccaec6c5b6575dbc2ed1ab4109f0508';
 
 /// 半无缝章节拼接状态机 Notifier。
 ///

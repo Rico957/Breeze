@@ -1,12 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_speed_dial/flutter_speed_dial.dart';
 import 'package:material_ui/material_ui.dart' hide Thumb;
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/model/comic_info_meta.dart';
@@ -15,8 +14,8 @@ import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/provider/search_subscription_provider.dart';
 import 'package:zephyr/page/comic_follow/cubit/search_subscription_detection.dart';
 import 'package:zephyr/page/comic_list/view/plugin_comic_grid_sliver.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
-import 'package:zephyr/page/search_bookmark/cubit/search_bookmark_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
+import 'package:zephyr/page/search_bookmark/provider/search_bookmark_provider.dart';
 import 'package:zephyr/page/search_result/models/models.dart';
 import 'package:zephyr/page/search_result/search_result.dart';
 import 'package:zephyr/page/search_result/widgets/search_subscription_reminder_dialog.dart';
@@ -38,37 +37,44 @@ typedef _SearchSubscriptionContext = ({
 });
 
 @RoutePage()
-class SearchResultPage extends StatelessWidget implements AutoRouteWrapper {
+class SearchResultPage extends ConsumerStatefulWidget {
   final SearchEvent searchEvent;
-  final SearchCubit? searchCubit;
+  final String? searchSessionId;
 
   const SearchResultPage({
     super.key,
     required this.searchEvent,
-    this.searchCubit,
+    this.searchSessionId,
   });
 
   @override
-  Widget wrappedRoute(BuildContext context) {
-    // 进页就固定「干净输入」extern：首轮搜索成功后 `pluginExtern` 会被响应
-    // 回填成分页游标，只有这里记下的 inputPluginExtern 还能代表用户最初的选择。
-    final initialStates = withSearchInputExtern(searchEvent.searchStates);
-    final initialEvent = searchEvent.copyWith(searchStates: initialStates);
-    return MultiBlocProvider(
-      providers: [
-        searchCubit != null
-            ? BlocProvider.value(value: searchCubit!)
-            : BlocProvider(create: (_) => SearchCubit(initialStates)),
-        BlocProvider(create: (_) => SearchBloc()..add(initialEvent)),
-        BlocProvider(create: (_) => StringSelectCubit()),
-      ],
-      child: this,
+  ConsumerState<SearchResultPage> createState() =>
+      _SearchResultPageWrapperState();
+}
+
+class _SearchResultPageWrapperState extends ConsumerState<SearchResultPage> {
+  late final String _sessionId;
+  late final SearchEvent _initialEvent;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialStates = withSearchInputExtern(
+      widget.searchEvent.searchStates,
     );
+    _initialEvent = widget.searchEvent.copyWith(searchStates: initialStates);
+    _sessionId = widget.searchSessionId ?? createSearchSession(initialStates);
   }
 
   @override
   Widget build(BuildContext context) {
-    return _SearchResultPage(searchEvent: searchEvent);
+    return ProviderScope(
+      overrides: [
+        currentSearchSessionIdProvider.overrideWithValue(_sessionId),
+        searchResultProvider.overrideWith(SearchResult.new),
+      ],
+      child: _SearchResultPage(searchEvent: _initialEvent),
+    );
   }
 }
 
@@ -123,15 +129,19 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
         );
 
     searchEvent = widget.searchEvent;
-    // 外部传入的 SearchCubit（搜索页点搜索）也要补上干净输入 extern。
-    final initialCubitState = withSearchInputExtern(
-      context.read<SearchCubit>().state,
-    );
-    if (!identical(initialCubitState, context.read<SearchCubit>().state)) {
-      context.read<SearchCubit>().update(initialCubitState);
-      searchEvent = searchEvent.copyWith(searchStates: initialCubitState);
-    }
     _scrollController.addListener(_onScroll);
+    Future.microtask(() {
+      if (!mounted) return;
+      final sessionId = ref.read(currentSearchSessionIdProvider);
+      final queryProvider = searchQueryProvider(sessionId);
+      final currentQuery = ref.read(queryProvider);
+      final normalized = withSearchInputExtern(currentQuery);
+      if (!identical(normalized, currentQuery)) {
+        ref.read(queryProvider.notifier).update(normalized);
+        searchEvent = searchEvent.copyWith(searchStates: normalized);
+      }
+      unawaited(ref.read(searchResultProvider.notifier).search(searchEvent));
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final keyword = widget.searchEvent.searchStates.searchKeyword.trim();
       if (keyword.isEmpty) return;
@@ -258,11 +268,15 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
                         );
 
                         if (targetPage != null && context.mounted) {
-                          context.read<SearchBloc>().add(
-                            searchEvent.copyWith(
-                              page: targetPage,
-                              status: SearchStatus.initial,
-                            ),
+                          unawaited(
+                            ref
+                                .read(searchResultProvider.notifier)
+                                .search(
+                                  searchEvent.copyWith(
+                                    page: targetPage,
+                                    status: SearchStatus.initial,
+                                  ),
+                                ),
                           );
                         }
                       },
@@ -296,51 +310,55 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
     );
   }
 
-  Widget _bloc() => BlocBuilder<SearchBloc, SearchState>(
-    builder: (context, state) {
-      switch (state.status) {
-        case SearchStatus.initial:
-          return const Center(child: CalmLoading());
-        case SearchStatus.failure:
-          return ErrorView(
-            errorMessage: state.result,
-            onRetry: () => _refresh(SearchStatus.initial),
-          );
-        case SearchStatus.success:
-        case SearchStatus.loadingMore:
-        case SearchStatus.getMoreFailure:
-          if (state.status == SearchStatus.success) {
-            searchEvent = state.searchEvent;
-            final searchCubit = context.read<SearchCubit>();
-            if (searchCubit.state != state.searchEvent.searchStates) {
-              searchCubit.update(state.searchEvent.searchStates);
-            }
-            _maybeSyncSubscriptionBadge(state);
-            final pending = _pendingRevealBookmark;
-            if (pending != null) {
-              _pendingRevealBookmark = null;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _revealAnchorAfterJump(pending);
-              });
-            } else if (_probeBookmark != null) {
-              // 找回中的后续页：继续在本页找，找不到自动翻下一邻页。
-              final probing = _probeBookmark!;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _revealAnchorAfterJump(probing);
-              });
-            }
-            final retry = _revealRetryBookmark;
-            if (retry != null) {
-              _revealRetryBookmark = null;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                _revealAnchorAfterJump(retry);
-              });
-            }
-          }
-          return _comicList(state);
+  Widget _bloc() {
+    ref.listen<SearchState>(searchResultProvider, (_, state) {
+      if (state.status != SearchStatus.success) return;
+      searchEvent = state.searchEvent;
+      final sessionId = ref.read(currentSearchSessionIdProvider);
+      final queryProvider = searchQueryProvider(sessionId);
+      if (ref.read(queryProvider) != state.searchEvent.searchStates) {
+        ref.read(queryProvider.notifier).update(state.searchEvent.searchStates);
       }
-    },
-  );
+      _maybeSyncSubscriptionBadge(state);
+      final pending = _pendingRevealBookmark;
+      if (pending != null) {
+        _pendingRevealBookmark = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _revealAnchorAfterJump(pending);
+        });
+      } else if (_probeBookmark != null) {
+        final probing = _probeBookmark!;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _revealAnchorAfterJump(probing);
+        });
+      }
+      final retry = _revealRetryBookmark;
+      if (retry != null) {
+        _revealRetryBookmark = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _revealAnchorAfterJump(retry);
+        });
+      }
+    });
+    return Consumer(
+      builder: (context, ref, _) {
+        final state = ref.watch(searchResultProvider);
+        switch (state.status) {
+          case SearchStatus.initial:
+            return const Center(child: CalmLoading());
+          case SearchStatus.failure:
+            return ErrorView(
+              errorMessage: state.result,
+              onRetry: () => _refresh(SearchStatus.initial),
+            );
+          case SearchStatus.success:
+          case SearchStatus.loadingMore:
+          case SearchStatus.getMoreFailure:
+            return _comicList(state);
+        }
+      },
+    );
+  }
 
   String _buildHistoryItem(SearchEvent event) {
     return event.searchStates.searchKeyword.trim();
@@ -475,7 +493,7 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
   /// 落地页即目标页时等价于旧的 anchorPage 过滤；找回翻页后页码会变，
   /// 所以不限定页，只认 id。
   (int, int)? _findAnchorLocalIndex(SearchBookmark bookmark) {
-    final comics = context.read<SearchBloc>().state.comics;
+    final comics = ref.read(searchResultProvider).comics;
     final index = comics.indexWhere(
       (item) => item.comic.id == bookmark.anchorComicId,
     );
@@ -542,14 +560,18 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
     final extern = Map<String, dynamic>.from(
       searchEvent.searchStates.pluginExtern,
     )..['currentUrl'] = url;
-    context.read<SearchBloc>().add(
-      searchEvent.copyWith(
-        status: SearchStatus.initial,
-        searchStates: searchEvent.searchStates.copyWith(
-          pluginExtern: extern,
-          isSearchAggregate: true,
-        ),
-      ),
+    unawaited(
+      ref
+          .read(searchResultProvider.notifier)
+          .search(
+            searchEvent.copyWith(
+              status: SearchStatus.initial,
+              searchStates: searchEvent.searchStates.copyWith(
+                pluginExtern: extern,
+                isSearchAggregate: true,
+              ),
+            ),
+          ),
     );
   }
 
@@ -586,7 +608,7 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
     int pageItemCount,
   ) async {
     if (!_scrollController.hasClients) return;
-    final comics = context.read<SearchBloc>().state.comics;
+    final comics = ref.read(searchResultProvider).comics;
     final pageItems = comics
         .where((item) => item.buildNumber == searchEvent.page)
         .toList();
@@ -716,7 +738,7 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
       showWarningToast(t.searchResult.bookmarkPickNoResult);
       return;
     }
-    final comics = context.read<SearchBloc>().state.comics;
+    final comics = ref.read(searchResultProvider).comics;
     if (comics.isEmpty) {
       showWarningToast(t.searchResult.bookmarkPickNoResult);
       return;
@@ -740,22 +762,24 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
         comics[pageStart - 1].buildNumber == picked.buildNumber) {
       pageStart--;
     }
-    await SearchBookmarkCubit().add(
-      source: pluginId,
-      keyword: keyword,
-      extern: Map<String, dynamic>.from(states.pluginExtern),
-      anchorComicId: pickedId,
-      anchorTitle: picked.comic.title,
-      anchorCover: ComicImage(
-        id: picked.comic.cover.id,
-        url: picked.comic.cover.url,
-        name: '',
-        path: picked.comic.cover.cachePath,
-        extern: picked.comic.cover.extern,
-      ),
-      anchorPage: picked.buildNumber,
-      anchorIndex: pickedIndex - pageStart,
-    );
+    await ref
+        .read(searchBookmarkProvider.notifier)
+        .add(
+          source: pluginId,
+          keyword: keyword,
+          extern: Map<String, dynamic>.from(states.pluginExtern),
+          anchorComicId: pickedId,
+          anchorTitle: picked.comic.title,
+          anchorCover: ComicImage(
+            id: picked.comic.cover.id,
+            url: picked.comic.cover.url,
+            name: '',
+            path: picked.comic.cover.cachePath,
+            extern: picked.comic.cover.extern,
+          ),
+          anchorPage: picked.buildNumber,
+          anchorIndex: pickedIndex - pageStart,
+        );
     if (!mounted) return;
     _exitBookmarkPick();
     showSuccessToast(t.searchResult.bookmarkAdded);
@@ -766,7 +790,8 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
   /// 图源为空（如跨图源聚合入口）时返回 null；关键词与筛选都为空也没有可存
   /// 的东西。extern 必须走 [searchInputExtern]，不能用被响应回填的分页游标。
   _SearchSubscriptionContext? _subscriptionContext() {
-    final states = context.read<SearchCubit>().state;
+    final sessionId = ref.read(currentSearchSessionIdProvider);
+    final states = ref.read(searchQueryProvider(sessionId));
     final source = states.from.trim();
     if (source.isEmpty) return null;
     final keyword = states.searchKeyword.trim();
@@ -865,7 +890,7 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
   Future<UnifiedComicListItem?> _resolveFirstPageComic(
     _SearchSubscriptionContext current,
   ) async {
-    final searchState = context.read<SearchBloc>().state;
+    final searchState = ref.read(searchResultProvider);
     if (searchState.status == SearchStatus.success) {
       for (final item in searchState.comics) {
         if (item.buildNumber == 1) return item.comic;
@@ -953,16 +978,23 @@ class _SearchResultPageState extends ConsumerState<_SearchResultPage>
   }
 
   void _refresh(SearchStatus status) {
-    // 使用原本输入参数进行重新搜索
-    context.read<SearchBloc>().add(searchEvent.copyWith(status: status));
+    unawaited(
+      ref
+          .read(searchResultProvider.notifier)
+          .search(searchEvent.copyWith(status: status)),
+    );
   }
 
   void _fetchSearchResult() {
-    context.read<SearchBloc>().add(
-      searchEvent.copyWith(
-        page: searchEvent.page + 1,
-        status: SearchStatus.loadingMore,
-      ),
+    unawaited(
+      ref
+          .read(searchResultProvider.notifier)
+          .search(
+            searchEvent.copyWith(
+              page: searchEvent.page + 1,
+              status: SearchStatus.loadingMore,
+            ),
+          ),
     );
   }
 

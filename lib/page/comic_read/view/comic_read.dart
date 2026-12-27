@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/page/comic_read/controller/controller.dart';
 import 'package:zephyr/page/comic_read/controller/reader_image_prefetch_controller.dart';
 import 'package:zephyr/page/comic_read/controller/reader_orientation_controller.dart';
@@ -48,7 +47,7 @@ class ComicReadPage extends StatelessWidget {
   final String from;
   final ComicEntryType type;
   final dynamic comicInfo;
-  final StringSelectCubit stringSelectCubit;
+  final void Function(String)? onHistorySummaryChanged;
 
   const ComicReadPage({
     super.key,
@@ -61,7 +60,7 @@ class ComicReadPage extends StatelessWidget {
     this.chapterExtern = const <String, dynamic>{},
     required this.epsNumber,
     required this.from,
-    required this.stringSelectCubit,
+    this.onHistorySummaryChanged,
     required this.type,
     required this.comicInfo,
   });
@@ -89,7 +88,7 @@ class ComicReadPage extends StatelessWidget {
       from: from,
       type: type,
       comicInfo: comicInfo,
-      stringSelectCubit: stringSelectCubit,
+      onHistorySummaryChanged: onHistorySummaryChanged,
       initialViewportWidth: _resolveInitialViewportWidth(),
     );
 
@@ -246,7 +245,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
       order: _config.initialOrder,
       from: _config.from,
       comicInfo: _config.comicInfo,
-      stringSelectCubit: _config.stringSelectCubit,
+      onHistorySummaryChanged: _config.onHistorySummaryChanged,
       readEffectiveSetting: readEffectiveSetting,
       getStoredPageIndex: () {
         if (_isDisposed || !mounted) return _lastKnownStoredPageIndex;
@@ -324,7 +323,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
       _config.epsNumber,
       _config.comicId,
       _config.from,
-      stringSelectCubit: _config.stringSelectCubit,
+      onHistorySummaryChanged: _config.onHistorySummaryChanged,
     );
   }
 

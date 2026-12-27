@@ -3,16 +3,15 @@ import 'dart:async';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/config/router/router.gr.dart' as app_router;
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/object_box/migration/compatible.dart';
 import 'package:zephyr/plugin/bridge/dart_tools_bridge.dart';
 import 'package:zephyr/plugin/local_comic_plugin.dart';
 import 'package:zephyr/plugin/plugin_cloud_update_service.dart';
 import 'package:zephyr/plugin/plugin_registry_service.dart';
+import 'package:zephyr/provider/app_bootstrap_status_provider.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/service/lifecycle/foreground_task/foreground_task_service.dart';
 import 'package:zephyr/service/lifecycle/ohos_background_task_service.dart';
@@ -25,12 +24,7 @@ class AppBootstrapPage extends StatelessWidget {
   const AppBootstrapPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => StringSelectCubit()..setDate(t.appBootstrap.initializing),
-      child: const AppBootstrapView(),
-    );
-  }
+  Widget build(BuildContext context) => const AppBootstrapView();
 }
 
 class AppBootstrapView extends ConsumerStatefulWidget {
@@ -56,9 +50,10 @@ class _AppBootstrapViewState extends ConsumerState<AppBootstrapView> {
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: BlocBuilder<StringSelectCubit, String>(
-              builder: (context, state) {
-                return CalmLoading(label: state, size: 22);
+            child: Consumer(
+              builder: (context, ref, _) {
+                final message = ref.watch(appBootstrapStatusProvider);
+                return CalmLoading(label: message, size: 22);
               },
             ),
           ),
@@ -69,7 +64,9 @@ class _AppBootstrapViewState extends ConsumerState<AppBootstrapView> {
 
   Future<void> _goNext() async {
     void updateStatus(String msg) {
-      if (mounted) context.read<StringSelectCubit>().setDate(msg);
+      if (mounted) {
+        ref.read(appBootstrapStatusProvider.notifier).setMessage(msg);
+      }
     }
 
     final stopwatch = Stopwatch()..start();
@@ -79,7 +76,9 @@ class _AppBootstrapViewState extends ConsumerState<AppBootstrapView> {
     ForegroundTaskService.instance.listenEvents();
     OhosBackgroundTaskService.instance.listenEvents();
 
-    if (mounted) await ensureCompatibleMigration(context);
+    if (mounted) {
+      await ensureCompatibleMigration(context, onStatus: updateStatus);
+    }
 
     updateStatus(t.appBootstrap.initializing);
     await ensureLocalComicPluginInstalled();

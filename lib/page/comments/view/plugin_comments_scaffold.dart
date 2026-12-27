@@ -1,19 +1,17 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comments/cubit/cubit.dart';
 import 'package:zephyr/page/comments/model/model.dart';
+import 'package:zephyr/page/comments/provider/comments_provider.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/type/pipe.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/util/text/chinese_convert.dart';
 import 'package:zephyr/widgets/error_view.dart';
-import 'package:zephyr/widgets/picture_bloc/bloc/picture_bloc.dart';
-import 'package:zephyr/widgets/picture_bloc/models/picture_info.dart';
+import 'package:zephyr/provider/picture_provider.dart';
 import 'package:zephyr/util/io/local_image.dart';
 
 @RoutePage(name: 'PluginCommentsScaffoldRoute')
@@ -38,7 +36,9 @@ class _PluginCommentsScaffoldState
     extends ConsumerState<PluginCommentsScaffold> {
   final ScrollController _scrollController = CalmScrollController();
   final TextEditingController _composeController = TextEditingController();
-  CommentsCubit? _commentsCubit;
+
+  CommentsProvider get _commentsProvider =>
+      commentsProvider(from: widget.from, comicId: widget.comicId);
 
   @override
   void initState() {
@@ -55,81 +55,114 @@ class _PluginCommentsScaffoldState
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) =>
-          CommentsCubit(from: widget.from, comicId: widget.comicId)
-            ..loadInitial(),
-      child: BlocListener<CommentsCubit, CommentsViewState>(
-        listenWhen: (previous, current) =>
-            previous.noticeId != current.noticeId &&
-            current.noticeMessage.trim().isNotEmpty,
-        listener: (context, state) {
-          CalmToast.show(
-            context,
-            title: state.noticeMessage,
-            tone: state.noticeMessage == t.comments.postSuccess
-                ? CalmTone.success
-                : CalmTone.danger,
-          );
-        },
-        child: BlocBuilder<CommentsCubit, CommentsViewState>(
-          builder: (context, state) {
-            final cubit = context.read<CommentsCubit>();
-            _commentsCubit = cubit;
-            final isLeftHand = ref.watch(
-              globalSettingNotifierProvider.select(
-                (state) => state.leftHandModeEnabled,
-              ),
-            );
+    final provider = _commentsProvider;
+    ref.listen<CommentsViewState>(provider, (previous, next) {
+      if (previous?.noticeId != next.noticeId &&
+          next.noticeMessage.trim().isNotEmpty) {
+        CalmToast.show(
+          context,
+          title: next.noticeMessage,
+          tone: next.noticeMessage == t.comments.postSuccess
+              ? CalmTone.success
+              : CalmTone.danger,
+        );
+      }
+    });
 
-            return CalmPageScaffold(
-              title: widget.comicTitle,
-              maxContentWidth: 768,
-              bottomSafeArea: false,
-              actions: [
-                CalmIconButton(
-                  icon: Icons.refresh_rounded,
-                  tooltip: t.comments.retry,
-                  onPressed: state.loading ? null : cubit.loadInitial,
-                ),
-              ],
-              body: Column(
-                children: [
-                  if (state.posting) const CalmProgressBar(height: 2),
-                  Expanded(child: _buildBody(state, cubit)),
-                  if (state.canCommentComic)
-                    _buildComposer(state, cubit, isLeftHand: isLeftHand),
-                ],
-              ),
-            );
-          },
+    final state = ref.watch(
+      provider.select(
+        (s) => (
+          loading: s.loading,
+          posting: s.posting,
+          canCommentComic: s.canCommentComic,
+          canCommentReply: s.canCommentReply,
+          error: s.error,
+          topItems: s.topItems,
+          items: s.items,
+          hasReachedMax: s.hasReachedMax,
+          loadingMore: s.loadingMore,
         ),
+      ),
+    );
+    final notifier = ref.read(provider.notifier);
+    final isLeftHand = ref.watch(
+      globalSettingNotifierProvider.select(
+        (state) => state.leftHandModeEnabled,
+      ),
+    );
+
+    return CalmPageScaffold(
+      title: widget.comicTitle,
+      maxContentWidth: 768,
+      bottomSafeArea: false,
+      actions: [
+        CalmIconButton(
+          icon: Icons.refresh_rounded,
+          tooltip: t.comments.retry,
+          onPressed: state.loading ? null : notifier.loadInitial,
+        ),
+      ],
+      body: Column(
+        children: [
+          if (state.posting) const CalmProgressBar(height: 2),
+          Expanded(
+            child: _buildBody(
+              loading: state.loading,
+              error: state.error,
+              topItems: state.topItems,
+              items: state.items,
+              hasReachedMax: state.hasReachedMax,
+              loadingMore: state.loadingMore,
+              canCommentComic: state.canCommentComic,
+              canCommentReply: state.canCommentReply,
+              posting: state.posting,
+              notifier: notifier,
+            ),
+          ),
+          if (state.canCommentComic)
+            _buildComposer(
+              posting: state.posting,
+              notifier: notifier,
+              isLeftHand: isLeftHand,
+            ),
+        ],
       ),
     );
   }
 
-  Widget _buildBody(CommentsViewState state, CommentsCubit cubit) {
-    if (state.loading) {
+  Widget _buildBody({
+    required bool loading,
+    required String? error,
+    required List<CommentItem> topItems,
+    required List<CommentItem> items,
+    required bool hasReachedMax,
+    required bool loadingMore,
+    required bool canCommentComic,
+    required bool canCommentReply,
+    required bool posting,
+    required Comments notifier,
+  }) {
+    if (loading) {
       return const Center(child: CalmLoading(size: 22));
     }
-    if (state.error != null && state.topItems.isEmpty && state.items.isEmpty) {
+    if (error != null && topItems.isEmpty && items.isEmpty) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: ErrorView(
-              errorMessage: state.error!,
-              onRetry: cubit.loadInitial,
+              errorMessage: error,
+              onRetry: notifier.loadInitial,
             ),
           ),
         ),
       );
     }
 
-    final merged = <CommentItem>[...state.topItems, ...state.items];
+    final merged = <CommentItem>[...topItems, ...items];
     // 屏蔽词可能把当前页全部过滤掉；只要还有下一页就保留“加载更多”。
-    if (merged.isEmpty && state.hasReachedMax) {
+    if (merged.isEmpty && hasReachedMax) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -151,35 +184,56 @@ class _PluginCommentsScaffoldState
         12,
         12,
         12,
-        12 + (state.canCommentComic ? 0 : MediaQuery.paddingOf(context).bottom),
+        12 + (canCommentComic ? 0 : MediaQuery.paddingOf(context).bottom),
       ),
       itemCount: merged.length + 1,
       itemBuilder: (context, index) {
         if (index >= merged.length) {
-          return _buildFooter(state, cubit);
+          return _buildFooter(
+            loadingMore: loadingMore,
+            hasReachedMax: hasReachedMax,
+            notifier: notifier,
+          );
         }
         final item = merged[index];
         return KeyedSubtree(
           key: ValueKey(
             'comment_${item.id}_${index}_${item.avatarUrl}_${item.avatarPath}',
           ),
-          child: _buildCommentCell(
-            item,
-            cubit: cubit,
-            state: state,
-            isReply: false,
-            keySeed: '$index',
+          child: Consumer(
+            builder: (context, itemRef, _) {
+              final slice = itemRef.watch(
+                commentRepliesSliceProvider(
+                  from: widget.from,
+                  comicId: widget.comicId,
+                  commentId: item.id,
+                ),
+              );
+              return _buildCommentCell(
+                item,
+                notifier: notifier,
+                canCommentReply: canCommentReply,
+                posting: posting,
+                isReply: false,
+                keySeed: '$index',
+                slice: slice,
+              );
+            },
           ),
         );
       },
     );
   }
 
-  Widget _buildFooter(CommentsViewState state, CommentsCubit cubit) {
-    if (state.loadingMore) {
+  Widget _buildFooter({
+    required bool loadingMore,
+    required bool hasReachedMax,
+    required Comments notifier,
+  }) {
+    if (loadingMore) {
       return const CalmBottomLoader(status: CalmBottomLoaderStatus.loading);
     }
-    if (state.hasReachedMax) {
+    if (hasReachedMax) {
       return const CalmBottomLoader(status: CalmBottomLoaderStatus.noMore);
     }
     return Padding(
@@ -190,7 +244,7 @@ class _PluginCommentsScaffoldState
           icon: Icons.expand_more_rounded,
           variant: CalmButtonVariant.ghost,
           size: CalmButtonSize.sm,
-          onPressed: cubit.loadMore,
+          onPressed: notifier.loadMore,
         ),
       ),
     );
@@ -198,18 +252,26 @@ class _PluginCommentsScaffoldState
 
   Widget _buildCommentCell(
     CommentItem item, {
-    required CommentsCubit cubit,
-    required CommentsViewState state,
+    required Comments notifier,
+    required bool canCommentReply,
+    required bool posting,
     required bool isReply,
     required String keySeed,
+    ({
+      bool expanded,
+      bool loading,
+      bool hasReachedMax,
+      List<CommentItem> replies,
+    })?
+    slice,
   }) {
     final c = context.calm;
     final m = context.calmMetrics;
-    final replies = state.replyItems[item.id] ?? const <CommentItem>[];
-    final isExpanded = state.expandedIds.contains(item.id);
     final canExpand = item.replyCount > 0 || item.replies.isNotEmpty;
-    final loadingReplies = state.replyLoading[item.id] == true;
-    final hasReachedMaxReplies = state.replyHasReachedMax[item.id] == true;
+    final replies = slice?.replies ?? const <CommentItem>[];
+    final isExpanded = slice?.expanded ?? false;
+    final loadingReplies = slice?.loading ?? false;
+    final hasReachedMaxReplies = slice?.hasReachedMax ?? false;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -268,18 +330,18 @@ class _PluginCommentsScaffoldState
                           trailingIcon: isExpanded
                               ? Icons.keyboard_arrow_up_rounded
                               : Icons.keyboard_arrow_down_rounded,
-                          onPressed: () => cubit.toggleReplies(item),
+                          onPressed: () => notifier.toggleReplies(item),
                         ),
                       const Spacer(),
-                      if (state.canCommentReply && !isReply)
+                      if (canCommentReply && !isReply)
                         CalmIconButton(
                           icon: Icons.reply_rounded,
                           size: m.isMobile ? 36 : 26,
                           iconSize: m.isMobile ? 20 : 14,
                           tooltip: t.comments.postReply,
-                          onPressed: state.posting
+                          onPressed: posting
                               ? null
-                              : () => _postReply(cubit, item),
+                              : () => _postReply(notifier, item),
                         ),
                     ],
                   ),
@@ -302,8 +364,9 @@ class _PluginCommentsScaffoldState
               ),
               child: _buildCommentCell(
                 replies[i],
-                cubit: cubit,
-                state: state,
+                notifier: notifier,
+                canCommentReply: canCommentReply,
+                posting: posting,
                 isReply: true,
                 keySeed: '$keySeed-$i',
               ),
@@ -325,7 +388,7 @@ class _PluginCommentsScaffoldState
                   label: t.comments.loadMoreReplies,
                   variant: CalmButtonVariant.ghost,
                   size: CalmButtonSize.xs,
-                  onPressed: () => cubit.loadMoreReplies(item),
+                  onPressed: () => notifier.loadMoreReplies(item),
                 ),
               ),
             ),
@@ -375,75 +438,70 @@ class _PluginCommentsScaffoldState
     return SizedBox(
       width: size,
       height: size,
-      child: BlocProvider(
-        create: (_) => PictureBloc()..add(GetPicture(pictureInfo)),
-        child: BlocBuilder<PictureBloc, PictureLoadState>(
-          builder: (context, state) {
-            switch (state.status) {
-              case PictureLoadStatus.initial:
-                return CalmAvatar(icon: Icons.person_rounded, size: size);
-              case PictureLoadStatus.success:
-                if (pictureInfo.url.contains('nopic-Male.gif')) {
-                  return ClipOval(
-                    child: Image.asset(
-                      'asset/image/assets/default_cover.png',
-                      width: size,
-                      height: size,
-                      fit: BoxFit.cover,
-                    ),
-                  );
-                }
-                return GestureDetector(
-                  onTap: () => context.pushRoute(
-                    FullRouteImageRoute(imagePath: state.imagePath!),
-                  ),
-                  child: ClipOval(
-                    child: SizedBox(
-                      width: size,
-                      height: size,
-                      child: localImage(state.imagePath, fit: BoxFit.cover),
-                    ),
+      child: Consumer(
+        builder: (context, ref, _) {
+          final imageState = ref.watch(
+            cachedPictureProvider(pictureInfo: pictureInfo),
+          );
+          return imageState.when(
+            loading: () => CalmAvatar(icon: Icons.person_rounded, size: size),
+            data: (imagePath) {
+              if (pictureInfo.url.contains('nopic-Male.gif')) {
+                return ClipOval(
+                  child: Image.asset(
+                    'asset/image/assets/default_cover.png',
+                    width: size,
+                    height: size,
+                    fit: BoxFit.cover,
                   ),
                 );
-              case PictureLoadStatus.failure:
-                if (state.result.toString().contains('404')) {
-                  return ClipOval(
-                    child: Image.asset(
-                      'asset/image/assets/default_cover.png',
-                      width: size,
-                      height: size,
-                      fit: BoxFit.cover,
-                    ),
-                  );
-                }
-                return Tooltip(
-                  message: t.common.reload,
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: () {
-                        context.read<PictureBloc>().add(
-                          GetPicture(pictureInfo),
-                        );
-                      },
-                      child: CalmAvatar(
-                        icon: Icons.refresh_rounded,
-                        size: size,
-                      ),
-                    ),
+              }
+              return GestureDetector(
+                onTap: () =>
+                    context.pushRoute(FullRouteImageRoute(imagePath: imagePath)),
+                child: ClipOval(
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: localImage(imagePath, fit: BoxFit.cover),
+                  ),
+                ),
+              );
+            },
+            error: (error, _) {
+              if (isPictureNotFoundError(error)) {
+                return ClipOval(
+                  child: Image.asset(
+                    'asset/image/assets/default_cover.png',
+                    width: size,
+                    height: size,
+                    fit: BoxFit.cover,
                   ),
                 );
-            }
-          },
-        ),
+              }
+              return Tooltip(
+                message: t.common.reload,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => ref.invalidate(
+                      cachedPictureProvider(pictureInfo: pictureInfo),
+                    ),
+                    child: CalmAvatar(icon: Icons.refresh_rounded, size: size),
+                  ),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }
 
   /// 底部常驻评论输入条：轻盈 surface 底 + 胶囊输入框 + 主按钮发送。
-  Widget _buildComposer(
-    CommentsViewState state,
-    CommentsCubit cubit, {
+  Widget _buildComposer({
+    required bool posting,
+    required Comments notifier,
     required bool isLeftHand,
   }) {
     final c = context.calm;
@@ -453,7 +511,7 @@ class _PluginCommentsScaffoldState
         hintText: t.comments.postCommentHint,
         prefixIcon: Icons.chat_bubble_outline_rounded,
         clearable: true,
-        onSubmitted: (_) => _submitComposer(state, cubit),
+        onSubmitted: (_) => _submitComposer(posting: posting, notifier: notifier),
       ),
     );
     final send = CalmButton(
@@ -461,8 +519,10 @@ class _PluginCommentsScaffoldState
       icon: Icons.send_rounded,
       variant: CalmButtonVariant.primary,
       size: CalmButtonSize.sm,
-      loading: state.posting,
-      onPressed: state.posting ? null : () => _submitComposer(state, cubit),
+      loading: posting,
+      onPressed: posting
+          ? null
+          : () => _submitComposer(posting: posting, notifier: notifier),
     );
 
     return Container(
@@ -484,27 +544,27 @@ class _PluginCommentsScaffoldState
     );
   }
 
-  Future<void> _submitComposer(
-    CommentsViewState state,
-    CommentsCubit cubit,
-  ) async {
-    if (state.posting) {
+  Future<void> _submitComposer({
+    required bool posting,
+    required Comments notifier,
+  }) async {
+    if (posting) {
       return;
     }
     final content = _composeController.text.trim();
     if (content.isEmpty) {
       return;
     }
-    await cubit.postComicComment(content);
+    await notifier.postComicComment(content);
     if (!mounted) {
       return;
     }
-    if (cubit.state.noticeMessage == t.comments.postSuccess) {
+    if (ref.read(_commentsProvider).noticeMessage == t.comments.postSuccess) {
       _composeController.clear();
     }
   }
 
-  Future<void> _postReply(CommentsCubit cubit, CommentItem item) async {
+  Future<void> _postReply(Comments notifier, CommentItem item) async {
     final content = await _openInputDialog(
       title: t.comments.postReply,
       hint: t.comments.postReplyHint,
@@ -512,7 +572,7 @@ class _PluginCommentsScaffoldState
     if (content.isEmpty || !mounted) {
       return;
     }
-    await cubit.postReply(item, content);
+    await notifier.postReply(item, content);
   }
 
   Future<String> _openInputDialog({
@@ -555,7 +615,7 @@ class _PluginCommentsScaffoldState
     final max = _scrollController.position.maxScrollExtent;
     final current = _scrollController.offset;
     if (current >= max * 0.9) {
-      _commentsCubit?.loadMore();
+      ref.read(_commentsProvider.notifier).loadMore();
     }
   }
 }

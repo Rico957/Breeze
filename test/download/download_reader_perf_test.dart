@@ -225,17 +225,17 @@ void main() {
       comicTitle: '暂停测试漫画',
       allowDownload: true,
     );
-    // 立即进入后台暂停：滞后的 _loadInitial 不应把旧快照推进 statusCubit。
+    // 立即进入后台暂停：滞后的 _loadInitial 不应把旧快照推进 statusState。
     controller.pause();
     await Future<void>.delayed(const Duration(milliseconds: 80));
-    expect(controller.statusCubit.state.taskSnaps, isEmpty);
+    expect(controller.statusState.taskSnaps, isEmpty);
 
     // 恢复后应主动拉取最新任务快照。
     controller.resume();
     for (var i = 0; i < 30; i++) {
-      if (controller.statusCubit.state.taskSnaps.isNotEmpty) break;
+      if (controller.statusState.taskSnaps.isNotEmpty) break;
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
-    expect(controller.statusCubit.state.taskSnaps.containsKey('ep-1'), isTrue);
+    expect(controller.statusState.taskSnaps.containsKey('ep-1'), isTrue);
   });
 }

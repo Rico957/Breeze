@@ -1,84 +1,96 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_bloc.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
 
-/// FolderShelfBloc 文件夹导航：逐级回退 + 根保护。
-///
-/// 这是书架返回链的底座：UI 层的 LocalHistoryEntry 被返回消费后，
-/// 调的正是这里的 GoBack；根目录时 UI 层不清 entry、直接放行给导航。
-///
-/// 说明：bloc 构造即发 LoadRequested，测试里没有初始化数据库，
-/// 查询会落到 error 状态。这里不断言列表内容，只断言导航事件同步发出的
-/// currentPath（先于 load 结果发出，不受影响）。
 void main() {
-  /// 等构造时自带的 LoadRequested 失败返回，队列排空。
-  /// 失败后必 emit（isLoading=false + error 非空），轮询等它而不是死等；
-  /// 超时则继续（导航事件同步 emit path，不依赖 load 结果）。
-  Future<void> pumpEvents(FolderShelfBloc bloc) async {
-    for (var i = 0; i < 100; i++) {
-      if (!bloc.state.isLoading && bloc.state.error != null) return;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
+  ProviderContainer createContainer() {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    return container;
   }
 
-  FolderShelfBloc createBloc() => FolderShelfBloc(mode: ShelfPageMode.favorite);
+  test('进两级文件夹后 goBack 逐级回退，到根停住', () async {
+    final container = createContainer();
+    final notifier = container.read(
+      folderShelfProvider(ShelfPageMode.favorite).notifier,
+    );
 
-  test('进两级文件夹后 GoBack 逐级回退，到根停住', () async {
-    final bloc = createBloc();
-    addTearDown(bloc.close);
-    await pumpEvents(bloc);
+    unawaited(notifier.enterFolder('A'));
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).currentPath,
+      'A',
+    );
 
-    bloc.add(const FolderShelfEnterFolder('A'));
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.currentPath, 'A');
+    unawaited(notifier.enterFolder('A/B'));
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).currentPath,
+      'A/B',
+    );
 
-    bloc.add(const FolderShelfEnterFolder('A/B'));
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.currentPath, 'A/B');
+    unawaited(notifier.goBack());
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).currentPath,
+      'A',
+    );
 
-    bloc.add(const FolderShelfGoBack());
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.currentPath, 'A');
-
-    bloc.add(const FolderShelfGoBack());
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.isRoot, isTrue);
+    unawaited(notifier.goBack());
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).isRoot,
+      isTrue,
+    );
 
     // 根上再退：无变化，不抛。
-    bloc.add(const FolderShelfGoBack());
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.isRoot, isTrue);
+    unawaited(notifier.goBack());
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).isRoot,
+      isTrue,
+    );
   });
 
-  test('GoHome 直接回根，根上调用无变化', () async {
-    final bloc = createBloc();
-    addTearDown(bloc.close);
-    await pumpEvents(bloc);
+  test('goHome 直接回根，根上调用无变化', () async {
+    final container = createContainer();
+    final notifier = container.read(
+      folderShelfProvider(ShelfPageMode.favorite).notifier,
+    );
 
-    bloc.add(const FolderShelfEnterFolder('A/B/C'));
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.currentPath, 'A/B/C');
+    unawaited(notifier.enterFolder('A/B/C'));
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).currentPath,
+      'A/B/C',
+    );
 
-    bloc.add(const FolderShelfGoHome());
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.isRoot, isTrue);
+    unawaited(notifier.goHome());
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).isRoot,
+      isTrue,
+    );
 
-    bloc.add(const FolderShelfGoHome());
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.isRoot, isTrue);
+    unawaited(notifier.goHome());
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.favorite)).isRoot,
+      isTrue,
+    );
   });
 
   test('history 模式忽略文件夹导航事件，恒为根', () async {
-    final bloc = FolderShelfBloc(mode: ShelfPageMode.history);
-    addTearDown(bloc.close);
-    await pumpEvents(bloc);
+    final container = createContainer();
+    final notifier = container.read(
+      folderShelfProvider(ShelfPageMode.history).notifier,
+    );
 
-    bloc.add(const FolderShelfEnterFolder('A'));
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.isRoot, isTrue);
+    unawaited(notifier.enterFolder('A'));
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.history)).isRoot,
+      isTrue,
+    );
 
-    bloc.add(const FolderShelfGoBack());
-    await Future<void>.delayed(Duration.zero);
-    expect(bloc.state.isRoot, isTrue);
+    unawaited(notifier.goBack());
+    expect(
+      container.read(folderShelfProvider(ShelfPageMode.history)).isRoot,
+      isTrue,
+    );
   });
 }

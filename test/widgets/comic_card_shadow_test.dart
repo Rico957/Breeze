@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/object_box/model.dart';
@@ -91,39 +92,44 @@ void main() {
     final folder = _folder();
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: CalmTheme.build(brightness: Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: Column(
-              children: [
-                SizedBox(
-                  width: 150,
-                  child: ComicSimplifyEntry(
-                    info: comic,
-                    type: ComicEntryType.normal,
-                    detailed: false,
+      ProviderScope(
+        child: MaterialApp(
+          theme: CalmTheme.build(brightness: Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  SizedBox(
+                    width: 150,
+                    child: ComicSimplifyEntry(
+                      info: comic,
+                      type: ComicEntryType.normal,
+                      detailed: false,
+                    ),
                   ),
-                ),
-                SizedBox(
-                  width: 360,
-                  child: ComicSimplifyEntry(
-                    info: comic,
-                    type: ComicEntryType.normal,
-                    detailed: true,
+                  SizedBox(
+                    width: 360,
+                    child: ComicSimplifyEntry(
+                      info: comic,
+                      type: ComicEntryType.normal,
+                      detailed: true,
+                    ),
                   ),
-                ),
-                SizedBox(
-                  width: 150,
-                  child: FolderShelfItem(folder: folder, detailed: false),
-                ),
-                SizedBox(
-                  width: 360,
-                  child: FolderShelfItem(folder: folder, detailed: true),
-                ),
-                ComicFixedSizeHorizontalList(entries: [comic], itemWidth: 120),
-                ComicEntryWidget(comic: _unifiedItem()),
-              ],
+                  SizedBox(
+                    width: 150,
+                    child: FolderShelfItem(folder: folder, detailed: false),
+                  ),
+                  SizedBox(
+                    width: 360,
+                    child: FolderShelfItem(folder: folder, detailed: true),
+                  ),
+                  ComicFixedSizeHorizontalList(
+                    entries: [comic],
+                    itemWidth: 120,
+                  ),
+                  ComicEntryWidget(comic: _unifiedItem()),
+                ],
+              ),
             ),
           ),
         ),

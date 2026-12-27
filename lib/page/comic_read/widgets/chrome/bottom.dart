@@ -315,10 +315,9 @@ class _BottomWidgetState extends ConsumerState<BottomWidget> {
         return;
       }
       final chapter = const DownloadChapterAdapter().fromChapterRef(result);
-      final selectCubit =
-          ref.read(readerSessionConfigProvider)?.stringSelectCubit ??
-          jumpChapter.stringSelectCubit;
-      if (selectCubit == null) return;
+      final callback =
+          ref.read(readerSessionConfigProvider)?.onHistorySummaryChanged ??
+          jumpChapter.onHistorySummaryChanged;
       router.replace(
         ComicReadRoute(
           key: Key(Uuid().v4()),
@@ -333,7 +332,7 @@ class _BottomWidgetState extends ConsumerState<BottomWidget> {
           chapterExtern: Map<String, dynamic>.from(chapter.extern),
           epsNumber: widget.epsNumber,
           from: widget.from,
-          stringSelectCubit: selectCubit,
+          onHistorySummaryChanged: callback,
         ),
       );
     }

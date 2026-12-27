@@ -1,11 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/comic_info/cubit/episode_download_status_cubit.dart';
-import 'package:zephyr/page/comic_info/cubit/episode_selection_cubit.dart';
+import 'package:zephyr/page/comic_info/provider/episode_download_provider.dart';
 import 'package:zephyr/page/comic_info/widgets/chapter_download_picker.dart';
 import 'package:zephyr/page/download/adapters/download_chapter_adapter.dart';
 import 'package:zephyr/page/download/models/download_chapter.dart';
@@ -19,22 +19,23 @@ import 'package:zephyr/widgets/toast.dart';
 
 /// 漫画详情页章节下载状态 + 长按多选控制器。
 ///
-/// 下载状态由 [statusCubit] 持有，多选态由 [selectionCubit] 持有，
-/// 行级 UI 各自订阅。
+/// 下载状态由 [episodeDownloadStatusProvider] 持有，多选态由
+/// [episodeSelectionProvider] 持有，行级 UI 各自订阅。
 /// 订阅本地下载记录和下载任务表，章节行按
 /// 已下载 > 下载中 > 排队中 > 失败 > 未下载的优先级显示状态。
 class EpisodeDownloadController {
-  EpisodeDownloadController();
+  EpisodeDownloadController({ProviderContainer? container})
+    : _ownsContainer = container == null,
+      container = container ?? ProviderContainer();
 
   static const _adapter = DownloadChapterAdapter();
 
-  /// 多选态版本号 cubit：只在进入/切换/全选/清空/退出选择时 bump。
-  /// 章节行用它做行级监听，下载进度 tick 只走 [statusCubit]，
-  /// 不会触发选中 UI 的全列表重建。
-  final EpisodeSelectionCubit selectionCubit = EpisodeSelectionCubit();
+  final bool _ownsContainer;
+  final ProviderContainer container;
+  bool _disposed = false;
 
-  /// 下载状态 cubit：下载记录 / 任务表变化时 emit，章节角标订阅它。
-  final EpisodeDownloadStatusCubit statusCubit = EpisodeDownloadStatusCubit();
+  EpisodeDownloadStatusState get statusState =>
+      container.read(episodeDownloadStatusProvider);
 
   String _from = '';
   String _comicId = '';
@@ -50,8 +51,8 @@ class EpisodeDownloadController {
   StreamSubscription? _serverTaskSubscription;
   bool _paused = false;
 
-  /// 已下载章节 id（DownloadChapter.id 形式），只读 [statusCubit] 的状态。
-  Set<String> get downloadedIds => statusCubit.state.downloadedIds;
+  /// 已下载章节 id（DownloadChapter.id 形式）。
+  Set<String> get downloadedIds => statusState.downloadedIds;
 
   bool selectionMode = false;
   final Set<String> selectedIds = {};
@@ -121,8 +122,10 @@ class EpisodeDownloadController {
     Set<String>? downloadedIds,
     Map<String, ChapterTaskSnap>? taskSnaps,
   }) {
-    if (statusCubit.isClosed) return;
-    statusCubit.update(downloadedIds: downloadedIds, taskSnaps: taskSnaps);
+    if (_disposed) return;
+    container
+        .read(episodeDownloadStatusProvider.notifier)
+        .update(downloadedIds: downloadedIds, taskSnaps: taskSnaps);
   }
 
   void _resubscribe() {
@@ -184,20 +187,19 @@ class EpisodeDownloadController {
       buildChapterTaskSnaps(tasks, from: _from, comicId: _comicId);
 
   bool isDownloaded(DownloadChapter chapter) =>
-      statusCubit.state.isDownloaded(chapter);
+      statusState.isDownloaded(chapter);
 
   ChapterDownloadStatus statusOf(DownloadChapter chapter) =>
-      statusCubit.state.statusOf(chapter);
+      statusState.statusOf(chapter);
 
   double? progressOf(DownloadChapter chapter) =>
-      statusCubit.state.progressOf(chapter);
+      statusState.progressOf(chapter);
 
   // ---------- 多选 ----------
 
   void _notifySelection() {
-    // 选中变化只 bump 版本号：行级选中 UI 订阅 selectionCubit，
-    // 下载角标订阅 statusCubit，互不影响。
-    selectionCubit.bump();
+    if (_disposed) return;
+    container.read(episodeSelectionProvider.notifier).bump();
   }
 
   void enterSelection(String chapterId) {
@@ -358,8 +360,8 @@ class EpisodeDownloadController {
       comicId: _comicId,
       comicName: _comicTitle,
       chapters: chapters,
-      status: statusCubit.state,
-      statusCubit: statusCubit,
+      status: statusState,
+      container: container,
       coverUrl: _coverUrl,
       coverPath: _coverPath,
       descending: descending,
@@ -552,10 +554,12 @@ class EpisodeDownloadController {
   }
 
   void dispose() {
+    _disposed = true;
     unawaited(_recordSubscription?.cancel());
     unawaited(_taskSubscription?.cancel());
     unawaited(_serverTaskSubscription?.cancel());
-    unawaited(selectionCubit.close());
-    unawaited(statusCubit.close());
+    if (_ownsContainer) {
+      container.dispose();
+    }
   }
 }

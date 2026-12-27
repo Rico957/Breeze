@@ -1,9 +1,9 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/object_box/model.dart';
 import 'package:zephyr/page/comic_info/method/get_plugin_detail.dart';
+import 'package:zephyr/page/comic_info/provider/comic_history_summary_provider.dart';
 import 'package:zephyr/page/download/adapters/download_chapter_adapter.dart';
 import 'package:zephyr/page/download/adapters/download_chapter_matcher.dart';
 import 'package:zephyr/page/download/models/download_chapter.dart';
@@ -94,7 +94,9 @@ Future<void> _goToComicRead(
     readComicId = resolveReadComicId(allInfo, from, isDownload: true);
   }
   if (!context.mounted) return;
-  final hasHistory = context.read<StringSelectCubit>().state.isNotEmpty;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final hasHistory = container.read(comicHistorySummaryProvider).isNotEmpty;
+  final historyNotifier = container.read(comicHistorySummaryProvider.notifier);
 
   final typeVal = hasHistory
       ? (readIsDownload
@@ -118,7 +120,7 @@ Future<void> _goToComicRead(
       from: from,
       type: typeVal,
       comicInfo: readInfo,
-      stringSelectCubit: context.read<StringSelectCubit>(),
+      onHistorySummaryChanged: historyNotifier.setSummary,
     ),
   );
 }

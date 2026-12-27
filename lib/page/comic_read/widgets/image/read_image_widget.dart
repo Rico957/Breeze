@@ -1,5 +1,4 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
@@ -7,10 +6,9 @@ import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/page/comic_read/widgets/image/image_display.dart';
 import 'package:zephyr/provider/comic_read_preference_provider.dart';
+import 'package:zephyr/provider/picture_provider.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
-import 'package:zephyr/widgets/picture_bloc/bloc/picture_bloc.dart';
-import 'package:zephyr/widgets/picture_bloc/models/picture_info.dart';
 
 class ReadImageWidget extends ConsumerStatefulWidget {
   final PictureInfo pictureInfo;
@@ -52,70 +50,55 @@ class _ReadImageWidgetState extends ConsumerState<ReadImageWidget> {
     final pictureInfoTemp = widget.pictureInfo.copyWith(
       pictureType: PictureType.page,
     );
+    final imageState = ref.watch(
+      cachedPictureProvider(pictureInfo: pictureInfoTemp),
+    );
 
-    return BlocProvider(
-      create: (context) => PictureBloc()..add(GetPicture(pictureInfoTemp)),
-      child: SizedBox(
-        width: context.screenWidth,
-        child: BlocBuilder<PictureBloc, PictureLoadState>(
-          builder: (context, state) {
-            switch (state.status) {
-              case PictureLoadStatus.initial:
-                return placeholder(
-                  backgroundColor: backgroundColor,
-                  foregroundColor: foregroundColor,
-                );
-              case PictureLoadStatus.success:
-                return GestureDetector(
-                  onLongPress: () {
-                    context.pushRoute(
-                      FullRouteImageRoute(imagePath: state.imagePath!),
-                    );
-                  },
-                  child: Container(
-                    color: backgroundColor,
-                    child: ImageDisplay(
-                      imagePath: state.imagePath!,
-                      isColumn: isColumn,
-                      pageSlotIndex: widget.index,
-                      sizeCacheIndex: cacheIndex,
-                      imageAlignment: widget.imageAlignment,
-                    ),
-                  ),
-                );
-              case PictureLoadStatus.failure:
-                if (state.result.toString().contains('404')) {
-                  return Image.asset(
-                    'asset/image/error_image/404.png',
-                    fit: BoxFit.fill,
-                  );
-                } else {
-                  return Container(
-                    color: backgroundColor,
-                    child: InkWell(
-                      onTap: () {
-                        context.read<PictureBloc>().add(
-                          GetPicture(widget.pictureInfo),
-                        );
-                      },
-                      child: Center(
-                        child: Text(
-                          t.reader.imageLoadFailedRetry(
-                            error: state.result.toString(),
-                          ),
-                          style: TextStyle(
-                            fontSize: 20,
-                            color: foregroundColor,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                  );
-                }
-            }
-          },
+    return SizedBox(
+      width: context.screenWidth,
+      child: imageState.when(
+        loading: () => placeholder(
+          backgroundColor: backgroundColor,
+          foregroundColor: foregroundColor,
         ),
+        data: (imagePath) => GestureDetector(
+          onLongPress: () {
+            context.pushRoute(FullRouteImageRoute(imagePath: imagePath));
+          },
+          child: Container(
+            color: backgroundColor,
+            child: ImageDisplay(
+              imagePath: imagePath,
+              isColumn: isColumn,
+              pageSlotIndex: widget.index,
+              sizeCacheIndex: cacheIndex,
+              imageAlignment: widget.imageAlignment,
+            ),
+          ),
+        ),
+        error: (error, _) {
+          if (isPictureNotFoundError(error)) {
+            return Image.asset(
+              'asset/image/error_image/404.png',
+              fit: BoxFit.fill,
+            );
+          }
+          return Container(
+            color: backgroundColor,
+            child: InkWell(
+              onTap: () => ref.invalidate(
+                cachedPictureProvider(pictureInfo: pictureInfoTemp),
+              ),
+              child: Center(
+                child: Text(
+                  t.reader.imageLoadFailedRetry(error: error.toString()),
+                  style: TextStyle(fontSize: 20, color: foregroundColor),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

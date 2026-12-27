@@ -1,9 +1,11 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
-import 'package:zephyr/page/plugin_store/cubit/plugin_store_cubit.dart';
+import 'package:zephyr/page/plugin_store/provider/plugin_store_provider.dart';
 import 'package:zephyr/page/plugin_store/widgets/cloud_plugin_card.dart';
 import 'package:zephyr/page/plugin_store/widgets/plugin_store_status_banner.dart';
 import 'package:zephyr/plugin/utils/plugin_local_file_picker.dart';
@@ -16,22 +18,19 @@ class PluginStorePage extends StatelessWidget {
   const PluginStorePage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => PluginStoreCubit()..loadCloudPlugins(),
-      child: const PluginStorePageContent(),
-    );
-  }
+  Widget build(BuildContext context) => const PluginStorePageContent();
 }
 
-class PluginStorePageContent extends StatefulWidget {
+class PluginStorePageContent extends ConsumerStatefulWidget {
   const PluginStorePageContent({super.key});
 
   @override
-  State<PluginStorePageContent> createState() => _PluginStorePageContentState();
+  ConsumerState<PluginStorePageContent> createState() =>
+      _PluginStorePageContentState();
 }
 
-class _PluginStorePageContentState extends State<PluginStorePageContent> {
+class _PluginStorePageContentState
+    extends ConsumerState<PluginStorePageContent> {
   final TextEditingController _searchController = TextEditingController();
 
   @override
@@ -53,43 +52,51 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocBuilder<PluginStoreCubit, PluginStoreState>(
-      builder: (context, state) {
-        return CalmPageScaffold(
-          title: t.plugin.store,
-          maxContentWidth: 840,
-          bottomSafeArea: false,
-          actions: [
-            CalmIconButton(
-              icon: Icons.refresh_rounded,
-              tooltip: t.common.refresh,
-              onPressed: state.cloudLoading
-                  ? null
-                  : context.read<PluginStoreCubit>().loadCloudPlugins,
-            ),
-          ],
-          body: ListView(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              12,
-              16,
-              32 + MediaQuery.paddingOf(context).bottom,
-            ),
-            children: [
-              CalmTextField(
-                controller: _searchController,
-                prefixIcon: Icons.search_rounded,
-                hintText: t.plugin.searchHint,
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 12),
-              _buildInstallButtons(state.installing),
-              const SizedBox(height: 18),
-              _buildCloudPluginsSection(state),
-            ],
-          ).withWindowsWheel(),
-        );
-      },
+    final cloudLoading = ref.watch(
+      pluginStoreProvider.select((s) => s.cloudLoading),
+    );
+    return CalmPageScaffold(
+      title: t.plugin.store,
+      maxContentWidth: 840,
+      bottomSafeArea: false,
+      actions: [
+        CalmIconButton(
+          icon: Icons.refresh_rounded,
+          tooltip: t.common.refresh,
+          onPressed: cloudLoading
+              ? null
+              : () => unawaited(
+                  ref.read(pluginStoreProvider.notifier).loadCloudPlugins(),
+                ),
+        ),
+      ],
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          32 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          CalmTextField(
+            controller: _searchController,
+            prefixIcon: Icons.search_rounded,
+            hintText: t.plugin.searchHint,
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 12),
+          Consumer(
+            builder: (context, installRef, _) {
+              final installing = installRef.watch(
+                pluginStoreProvider.select((s) => s.installing),
+              );
+              return _buildInstallButtons(installing);
+            },
+          ),
+          const SizedBox(height: 18),
+          _buildCloudPluginsSection(),
+        ],
+      ).withWindowsWheel(),
     );
   }
 
@@ -116,11 +123,29 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
     );
   }
 
-  Widget _buildCloudPluginsSection(PluginStoreState state) {
-    final cubit = context.read<PluginStoreCubit>();
+  Widget _buildCloudPluginsSection() {
+    final notifier = ref.read(pluginStoreProvider.notifier);
+    final (installing: installing, installMessage: installMessage) = ref.watch(
+      pluginStoreProvider.select(
+        (s) => (installing: s.installing, installMessage: s.installMessage),
+      ),
+    );
+    final (
+      cloudLoading: cloudLoading,
+      cloudError: cloudError,
+      cloudPlugins: cloudPlugins,
+    ) = ref.watch(
+      pluginStoreProvider.select(
+        (s) => (
+          cloudLoading: s.cloudLoading,
+          cloudError: s.cloudError,
+          cloudPlugins: s.cloudPlugins,
+        ),
+      ),
+    );
     final m = context.calmMetrics;
     final query = _searchController.text.trim().toLowerCase();
-    final displayPlugins = state.cloudPlugins.where((item) {
+    final displayPlugins = cloudPlugins.where((item) {
       if (query.isEmpty) return true;
       final name = item.manifest.name.toLowerCase();
       final creator = item.manifest.authorOf(item.repo).toLowerCase();
@@ -130,14 +155,14 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
           repo.contains(query);
     }).toList();
 
-    final hasData = state.cloudPlugins.isNotEmpty;
-    final hasError = state.cloudError.trim().isNotEmpty;
+    final hasData = cloudPlugins.isNotEmpty;
+    final hasError = cloudError.trim().isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (state.installing) ...[
-          PluginStoreStatusBanner(message: state.installMessage),
+        if (installing) ...[
+          PluginStoreStatusBanner(message: installMessage),
           const SizedBox(height: 12),
         ],
         CalmSectionHeader(
@@ -147,13 +172,13 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
             icon: Icons.refresh_rounded,
             size: m.isMobile ? 32 : 26,
             iconSize: m.isMobile ? 18 : 14,
-            tooltip: state.cloudLoading ? t.common.loading : t.common.refresh,
-            loading: state.cloudLoading,
-            onPressed: cubit.loadCloudPlugins,
+            tooltip: cloudLoading ? t.common.loading : t.common.refresh,
+            loading: cloudLoading,
+            onPressed: notifier.loadCloudPlugins,
           ),
         ),
         const SizedBox(height: 10),
-        if (state.cloudLoading && !hasData && !hasError)
+        if (cloudLoading && !hasData && !hasError)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 28),
             child: Center(child: CalmLoading(label: t.common.loading)),
@@ -161,10 +186,10 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
         else if (hasError && !hasData)
           CalmErrorState(
             title: t.plugin.cloudPlugins,
-            errorDetail: state.cloudError,
+            errorDetail: cloudError,
             retryLabel: t.common.retry,
-            retrying: state.cloudLoading,
-            onRetry: cubit.loadCloudPlugins,
+            retrying: cloudLoading,
+            onRetry: notifier.loadCloudPlugins,
           )
         else if (!hasData)
           CalmEmptyState(
@@ -184,11 +209,10 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: CloudPluginCard(
                       item: item,
-                      installing: state.installing,
+                      installing: installing,
                       onOpenHome: _openExternalUrl,
-                      onInstall: () => context
-                          .read<PluginStoreCubit>()
-                          .installFromCloud(item),
+                      onInstall: () =>
+                          unawaited(notifier.installFromCloud(item)),
                     ),
                   ),
                 )
@@ -196,7 +220,7 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
           ),
         if (hasError && hasData) ...[
           const SizedBox(height: 10),
-          CalmStatusBanner(title: state.cloudError, tone: CalmTone.danger),
+          CalmStatusBanner(title: cloudError, tone: CalmTone.danger),
         ],
       ],
     );
@@ -228,10 +252,9 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
       if (!mounted) {
         return;
       }
-      await context.read<PluginStoreCubit>().installFromLocalBytes(
-        bytes,
-        fileName: file.name,
-      );
+      await ref
+          .read(pluginStoreProvider.notifier)
+          .installFromLocalBytes(bytes, fileName: file.name);
     } catch (e) {
       logger.e(e);
       showErrorToast(t.plugin.readLocalPluginFailed(error: e.toString()));
@@ -257,7 +280,9 @@ class _PluginStorePageContentState extends State<PluginStorePageContent> {
     if (!mounted) {
       return;
     }
-    await context.read<PluginStoreCubit>().installFromNetworkUrl(resolvedUrl);
+    await ref
+        .read(pluginStoreProvider.notifier)
+        .installFromNetworkUrl(resolvedUrl);
   }
 
   Future<String?> _showInputDialog(

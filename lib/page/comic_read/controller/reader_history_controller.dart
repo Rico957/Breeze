@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/page/comic_read/model/normal_comic_ep_info.dart';
 import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
 import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
@@ -20,7 +19,7 @@ class ReaderHistoryController {
     required this.order,
     required this.from,
     required this.comicInfo,
-    required this.stringSelectCubit,
+    required this.onHistorySummaryChanged,
     required this.readEffectiveSetting,
     required this.getStoredPageIndex,
     required this.getCurrentChapterOrder,
@@ -33,7 +32,7 @@ class ReaderHistoryController {
   final int order;
   final String from;
   final dynamic comicInfo;
-  final StringSelectCubit? stringSelectCubit;
+  final void Function(String)? onHistorySummaryChanged;
 
   /// 有效阅读设置（全局 + 本漫覆盖），由阅读页构造闭包注入。
   ///
@@ -60,10 +59,7 @@ class ReaderHistoryController {
     );
     _historyLoadCompleted = true;
     _statusSubscription = _service.statusStream.listen((status) {
-      final cubit = stringSelectCubit;
-      if (cubit != null && !cubit.isClosed) {
-        cubit.setDate(status);
-      }
+      onHistorySummaryChanged?.call(status);
     });
   }
 

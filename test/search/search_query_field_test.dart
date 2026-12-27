@@ -1,9 +1,9 @@
 import 'package:flutter/rendering.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/page/search/widget/search_bar.dart' as search;
 import 'package:zephyr/page/search/widget/search_input_dialog.dart';
 import 'package:zephyr/ui/ui.dart';
@@ -70,12 +70,16 @@ void main() {
         addTearDown(tester.view.reset);
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await tester.pumpWidget(
-          MaterialApp(
-            theme: CalmTheme.build(brightness: Brightness.light),
-            home: Scaffold(
-              body: BlocProvider(
-                create: (_) => SearchCubit(SearchStates(searchKeyword: query)),
-                child: const Column(children: [search.SearchBar()]),
+          ProviderScope(
+            overrides: [
+              currentSearchSessionIdProvider.overrideWithValue(
+                createSearchSession(SearchStates(searchKeyword: query)),
+              ),
+            ],
+            child: MaterialApp(
+              theme: CalmTheme.build(brightness: Brightness.light),
+              home: const Scaffold(
+                body: Column(children: [search.SearchBar()]),
               ),
             ),
           ),

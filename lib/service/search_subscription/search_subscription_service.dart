@@ -5,7 +5,7 @@ import 'package:zephyr/main.dart';
 import 'package:zephyr/network/http/plugin/unified_comic_plugin.dart';
 import 'package:zephyr/object_box/model.dart';
 import 'package:zephyr/page/comic_info/method/get_plugin_detail.dart';
-import 'package:zephyr/page/search_result/bloc/search_bloc.dart'
+import 'package:zephyr/page/search_result/provider/search_result_provider.dart'
     show filterShieldedComicJsonList;
 import 'package:zephyr/page/search_result/models/unified_plugin_search.dart';
 import 'package:zephyr/plugin/local_comic_plugin.dart';
@@ -176,7 +176,7 @@ class SearchSubscriptionService implements SearchSubscriptionGateway {
     return const <UnifiedComicListItem>[];
   }
 
-  /// 复用 [SearchBloc] 的屏蔽词逻辑：命中 `globalSetting.maskedKeywords` 的
+  /// 复用 [SearchResult] 的屏蔽词逻辑：命中 `globalSetting.maskedKeywords` 的
   /// 条目直接从巡检视野里消失，否则被屏蔽的漫画一上榜就会被当成「更新」。
   Future<List<UnifiedComicListItem>> _applyMaskedFilter(
     List<UnifiedComicListItem> items,

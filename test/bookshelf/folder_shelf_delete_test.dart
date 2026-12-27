@@ -1,8 +1,9 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_bloc.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/service/comic_folder_service.dart';
 import 'package:zephyr/page/bookshelf/service/comic_link_service.dart';
 
@@ -30,6 +31,21 @@ Future<UnifiedComicFavorite> _seedFavorite(String comicId) async {
   return favorite;
 }
 
+ProviderContainer _createContainer() {
+  final container = ProviderContainer();
+  addTearDown(container.dispose);
+  return container;
+}
+
+FolderShelf _listenShelf(
+  ProviderContainer container,
+  FolderShelfProvider provider,
+) {
+  final sub = container.listen(provider, (_, _) {});
+  addTearDown(sub.close);
+  return container.read(provider.notifier);
+}
+
 void main() {
   setUpAll(TestDatabaseHelper.setUpTestDatabase);
   tearDownAll(TestDatabaseHelper.tearDownTestDatabase);
@@ -44,36 +60,29 @@ void main() {
     );
     await ComicLinkService.addComic('test:c1', '/A', ComicFolderType.favorite);
 
-    final bloc = FolderShelfBloc(mode: ShelfPageMode.favorite);
-    addTearDown(bloc.close);
-    bloc.add(const FolderShelfLoadRequested());
-    await _waitFor(
-      () => bloc.state.folders.any((f) => f.name == 'A'),
-      'root folder A',
-    );
-    expect(bloc.state.folderComicCounts['/A'], 1);
+    final container = _createContainer();
+    final provider = folderShelfProvider(ShelfPageMode.favorite);
+    final notifier = _listenShelf(container, provider);
+    await notifier.loadRequested();
+    expect(container.read(provider).folders.any((f) => f.name == 'A'), isTrue);
+    expect(container.read(provider).folderComicCounts['/A'], 1);
 
-    bloc.add(const FolderShelfEnterFolder('/A'));
-    await _waitFor(
-      () => bloc.state.currentPath == '/A' && bloc.state.comics.length == 1,
-      'comic inside /A',
-    );
+    await notifier.enterFolder('/A');
+    expect(container.read(provider).currentPath, '/A');
+    expect(container.read(provider).comics.length, 1);
 
-    bloc.add(const FolderShelfDeleteFolder('/A'));
+    await notifier.deleteFolder('/A');
     await _waitDb(
       () async =>
           (await database.folders.getById(folder.id))?.deletedAt != null,
       'folder soft deleted',
     );
-    await _waitFor(
-      () =>
-          !bloc.state.isLoading &&
-          !bloc.state.isLoadingMore &&
-          bloc.state.comics.isEmpty &&
-          bloc.state.folders.isEmpty,
-      'reload finished',
-    );
-    expect(bloc.state.error, isNull);
+    final state = container.read(provider);
+    expect(state.isLoading, isFalse);
+    expect(state.isLoadingMore, isFalse);
+    expect(state.comics, isEmpty);
+    expect(state.folders, isEmpty);
+    expect(state.error, isNull);
     expect(
       await database.links.listActiveByType(ComicFolderType.favorite.name),
       isEmpty,
@@ -85,30 +94,28 @@ void main() {
     await _seedFavorite('c1');
     await ComicLinkService.addComic('test:c1', null, ComicFolderType.favorite);
 
-    final bloc = FolderShelfBloc(mode: ShelfPageMode.favorite);
-    addTearDown(bloc.close);
-    bloc.add(const FolderShelfLoadRequested());
-    await _waitFor(() => bloc.state.comics.length == 1, 'root comic loaded');
+    final container = _createContainer();
+    final provider = folderShelfProvider(ShelfPageMode.favorite);
+    final notifier = _listenShelf(container, provider);
+    await notifier.loadRequested();
+    expect(container.read(provider).comics.length, 1);
 
-    bloc.add(const FolderShelfToggleComicSelection('test:c1'));
-    await _waitFor(
-      () => bloc.state.selectedComicKeys.contains('test:c1'),
-      'comic selected',
+    notifier.toggleComicSelection('test:c1');
+    expect(
+      container.read(provider).selectedComicKeys.contains('test:c1'),
+      isTrue,
     );
 
-    bloc.add(const FolderShelfDeleteSelected());
+    await notifier.deleteSelected();
     await _waitDb(
       () async => (await database.favorites.getByKey('test:c1'))!.deleted,
       'favorite soft deleted',
     );
-    await _waitFor(
-      () =>
-          !bloc.state.selectionMode &&
-          !bloc.state.isLoading &&
-          bloc.state.comics.isEmpty,
-      'selection cleared and shelf reloaded',
-    );
-    expect(bloc.state.error, isNull);
+    final state = container.read(provider);
+    expect(state.selectionMode, isFalse);
+    expect(state.isLoading, isFalse);
+    expect(state.comics, isEmpty);
+    expect(state.error, isNull);
     expect(
       await database.links.listActiveByType(ComicFolderType.favorite.name),
       isEmpty,
@@ -128,38 +135,28 @@ void main() {
       ComicFolderType.favorite,
     );
 
-    final bloc = FolderShelfBloc(mode: ShelfPageMode.favorite);
-    addTearDown(bloc.close);
-    bloc.add(const FolderShelfLoadRequested(hideFolders: true));
-    await _waitFor(
-      () =>
-          bloc.state.hideFolders &&
-          !bloc.state.isLoading &&
-          bloc.state.comics.length == 1,
-      'flat comic loaded',
-    );
-    expect(bloc.state.folders, isEmpty);
-    expect(bloc.state.isRoot, isTrue);
+    final container = _createContainer();
+    final provider = folderShelfProvider(ShelfPageMode.favorite);
+    final notifier = _listenShelf(container, provider);
+    await notifier.loadRequested(hideFolders: true);
+    var state = container.read(provider);
+    expect(state.hideFolders, isTrue);
+    expect(state.isLoading, isFalse);
+    expect(state.comics.length, 1);
+    expect(state.folders, isEmpty);
+    expect(state.isRoot, isTrue);
 
-    bloc.add(const FolderShelfToggleComicSelection('test:c1'));
-    await _waitFor(
-      () => bloc.state.selectedComicKeys.contains('test:c1'),
-      'comic selected',
-    );
-
-    bloc.add(const FolderShelfDeleteSelected());
+    notifier.toggleComicSelection('test:c1');
+    await notifier.deleteSelected();
     await _waitDb(
       () async => (await database.favorites.getByKey('test:c1'))!.deleted,
       'favorite soft deleted',
     );
-    await _waitFor(
-      () =>
-          !bloc.state.selectionMode &&
-          !bloc.state.isLoading &&
-          bloc.state.comics.isEmpty,
-      'selection cleared and shelf reloaded',
-    );
-    expect(bloc.state.error, isNull);
+    state = container.read(provider);
+    expect(state.selectionMode, isFalse);
+    expect(state.isLoading, isFalse);
+    expect(state.comics, isEmpty);
+    expect(state.error, isNull);
     expect(
       await database.links.listActiveByType(ComicFolderType.favorite.name),
       isEmpty,
@@ -170,30 +167,23 @@ void main() {
     final history = createTestHistory('test:h1')..comicId = 'h1';
     await database.histories.put(history);
 
-    final bloc = FolderShelfBloc(mode: ShelfPageMode.history);
-    addTearDown(bloc.close);
-    bloc.add(const FolderShelfLoadRequested());
-    await _waitFor(() => bloc.state.comics.length == 1, 'history loaded');
+    final container = _createContainer();
+    final provider = folderShelfProvider(ShelfPageMode.history);
+    final notifier = _listenShelf(container, provider);
+    await notifier.loadRequested();
+    expect(container.read(provider).comics.length, 1);
 
-    bloc.add(const FolderShelfToggleComicSelection('test:h1'));
-    await _waitFor(
-      () => bloc.state.selectedComicKeys.contains('test:h1'),
-      'history selected',
-    );
-
-    bloc.add(const FolderShelfDeleteSelected());
+    notifier.toggleComicSelection('test:h1');
+    await notifier.deleteSelected();
     await _waitDb(
       () async => (await database.histories.getByKey('test:h1'))!.deleted,
       'history soft deleted',
     );
-    await _waitFor(
-      () =>
-          !bloc.state.selectionMode &&
-          !bloc.state.isLoading &&
-          bloc.state.comics.isEmpty,
-      'history list reloaded',
-    );
-    expect(bloc.state.error, isNull);
+    final state = container.read(provider);
+    expect(state.selectionMode, isFalse);
+    expect(state.isLoading, isFalse);
+    expect(state.comics, isEmpty);
+    expect(state.error, isNull);
   });
 
   for (final copy in [false, true]) {
@@ -202,22 +192,24 @@ void main() {
       await _seedFavorite('c1');
       await ComicLinkService.addComic('test:c1', null, type);
       await ComicFolderService.createFolder('', 'A', type);
-      final bloc = FolderShelfBloc(mode: ShelfPageMode.favorite);
-      addTearDown(bloc.close);
-      bloc.add(const FolderShelfLoadRequested());
-      await _waitFor(() => bloc.state.comics.length == 1, 'root comic loaded');
-      final initial = bloc.state;
-      bloc.add(const FolderShelfToggleComicSelection('test:c1'));
-      await _waitFor(() => bloc.state.selectionMode, 'comic selected');
+      final container = _createContainer();
+      final provider = folderShelfProvider(ShelfPageMode.favorite);
+      final notifier = _listenShelf(container, provider);
+      await notifier.loadRequested();
+      final initial = container.read(provider);
+      expect(initial.comics.length, 1);
+      notifier.toggleComicSelection('test:c1');
+      expect(container.read(provider).selectionMode, isTrue);
 
-      // 首次通知即为最终列表，不能先清空选择再触发整页加载。
-      final updated = bloc.stream.first;
-      bloc.add(
-        copy
-            ? const FolderShelfCopySelected({'/A'})
-            : const FolderShelfMoveSelected({'/A'}),
-      );
-      final state = await updated;
+      final emissions = <FolderShelfState>[];
+      final sub = container.listen(provider, (_, next) => emissions.add(next));
+      addTearDown(sub.close);
+      if (copy) {
+        await notifier.copySelected({'/A'});
+      } else {
+        await notifier.moveSelected({'/A'});
+      }
+      final state = emissions.first;
       expect(state.error, isNull);
       expect(state.isLoading, isFalse);
       expect(state.selectionMode, isFalse);
@@ -228,12 +220,14 @@ void main() {
       expect(root, hasLength(copy ? 1 : 0));
       expect(await ComicLinkService.listLinks('/A', type), hasLength(1));
 
-      bloc.add(const FolderShelfEnterFolder('/A'));
+      await notifier.enterFolder('/A');
       await _waitFor(
-        () => !bloc.state.isLoading && bloc.state.currentPath == '/A',
+        () =>
+            !container.read(provider).isLoading &&
+            container.read(provider).currentPath == '/A',
         'entered /A',
       );
-      expect(bloc.state.comics.single.id, 'c1');
+      expect(container.read(provider).comics.single.id, 'c1');
     });
   }
 }

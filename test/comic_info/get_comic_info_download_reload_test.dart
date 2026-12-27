@@ -1,11 +1,11 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/comic_info/bloc/get_comic_info_bloc.dart';
+import 'package:zephyr/page/comic_info/provider/comic_info_providers.dart';
 import 'package:zephyr/plugin/local_comic_plugin.dart';
 import 'package:zephyr/type/enum.dart';
 
@@ -42,6 +42,14 @@ Map<String, dynamic> _detail({
   'extern': <String, dynamic>{},
 };
 
+ProviderContainer _createContainer() {
+  final container = ProviderContainer(
+    overrides: buildComicInfoScopeOverrides(),
+  );
+  addTearDown(container.dispose);
+  return container;
+}
+
 void main() {
   setUpAll(() async {
     await TestDatabaseHelper.setUpTestDatabase();
@@ -57,19 +65,16 @@ void main() {
       ..detailJson = jsonEncode(_detail(title: 'Old', coverPath: 'old.jpg'));
     await database.downloads.put(record);
 
-    final bloc = GetComicInfoBloc(StringSelectCubit());
-    addTearDown(bloc.close);
+    final container = _createContainer();
+    final notifier = container.read(comicInfoProvider.notifier);
 
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'c1',
-        from: 'test',
-        type: ComicEntryType.download,
-      ),
+    await notifier.load(
+      comicId: 'c1',
+      from: 'test',
+      type: ComicEntryType.download,
     );
-    var state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.success,
-    );
+    var state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.success);
     expect(state.allInfo!.comicInfo.title, 'Old');
     expect(state.allInfo!.comicInfo.cover.path, 'old.jpg');
     expect(state.localCollected, isFalse);
@@ -77,16 +82,13 @@ void main() {
     record.detailJson = jsonEncode(_detail(title: 'New', coverPath: 'new.jpg'));
     await database.downloads.put(record);
 
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'c1',
-        from: 'test',
-        type: ComicEntryType.download,
-      ),
+    await notifier.load(
+      comicId: 'c1',
+      from: 'test',
+      type: ComicEntryType.download,
     );
-    state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.success,
-    );
+    state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.success);
     expect(state.allInfo!.comicInfo.title, 'New');
     expect(state.allInfo!.comicInfo.cover.path, 'new.jpg');
   });
@@ -98,18 +100,12 @@ void main() {
     await database.downloads.put(record);
     await database.favorites.put(createTestFavorite('test:c2'));
 
-    final bloc = GetComicInfoBloc(StringSelectCubit());
-    addTearDown(bloc.close);
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'c2',
-        from: 'test',
-        type: ComicEntryType.download,
-      ),
-    );
-    final state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.success,
-    );
+    final container = _createContainer();
+    await container
+        .read(comicInfoProvider.notifier)
+        .load(comicId: 'c2', from: 'test', type: ComicEntryType.download);
+    final state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.success);
     expect(state.localCollected, isTrue);
   });
 
@@ -120,23 +116,21 @@ void main() {
     await database.downloads.put(record);
     await database.favorites.put(createTestFavorite('test:c9'));
 
-    final bloc = GetComicInfoBloc(StringSelectCubit());
-    addTearDown(bloc.close);
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'lookup-key',
-        from: 'test',
-        type: ComicEntryType.download,
-      ),
-    );
-    final state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.success,
-    );
+    final container = _createContainer();
+    await container
+        .read(comicInfoProvider.notifier)
+        .load(
+          comicId: 'lookup-key',
+          from: 'test',
+          type: ComicEntryType.download,
+        );
+    final state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.success);
     expect(state.comicId, 'c9');
     expect(state.localCollected, isTrue);
   });
 
-  test('已读表写入后 bloc 直接跟随数据库刷新已读集合', () async {
+  test('已读表写入后 notifier 直接跟随数据库刷新已读集合', () async {
     final record = createTestDownload('test:c4')
       ..comicId = 'c4'
       ..detailJson = jsonEncode(
@@ -150,24 +144,14 @@ void main() {
       );
     await database.downloads.put(record);
 
-    final bloc = GetComicInfoBloc(StringSelectCubit());
-    addTearDown(bloc.close);
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'c4',
-        from: 'test',
-        type: ComicEntryType.download,
-      ),
-    );
-    var state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.success,
-    );
+    final container = _createContainer();
+    await container
+        .read(comicInfoProvider.notifier)
+        .load(comicId: 'c4', from: 'test', type: ComicEntryType.download);
+    var state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.success);
     expect(state.readChapterIds, isEmpty);
 
-    // 先订阅再写库，避免变更事件在订阅前到达导致用例空等。
-    final refreshed = bloc.stream.firstWhere(
-      (s) => s.readChapterIds.contains('ch1'),
-    );
     final now = DateTime.now().toUtc();
     await database.readChapters.put(
       ComicReadChapter(
@@ -182,7 +166,11 @@ void main() {
       ),
     );
 
-    state = await refreshed;
+    for (var i = 0; i < 40; i++) {
+      state = container.read(comicInfoProvider);
+      if (state.readChapterIds.contains('ch1')) break;
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
     expect(state.readChapterIds, {'ch1'});
   });
 
@@ -221,22 +209,18 @@ void main() {
       ),
     );
 
-    final cubit = StringSelectCubit();
-    final bloc = GetComicInfoBloc(cubit);
-    addTearDown(bloc.close);
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'c3',
-        from: 'test',
-        type: ComicEntryType.download,
-      ),
-    );
-    final state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.success,
-    );
+    final container = _createContainer();
+    await container
+        .read(comicInfoProvider.notifier)
+        .load(comicId: 'c3', from: 'test', type: ComicEntryType.download);
+    final state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.success);
     expect(state.readChapterIds, contains('ch1'));
     final expectedTime = readAt.toLocal().toString().substring(0, 19);
-    expect(cubit.state, '3-第1话 / 4 / $expectedTime');
+    expect(
+      container.read(comicHistorySummaryProvider),
+      '3-第1话 / 4 / $expectedTime',
+    );
   });
 
   test('本地导入漫画从收藏与历史入口读取下载记录', () async {
@@ -253,18 +237,12 @@ void main() {
       ComicEntryType.favorite,
       ComicEntryType.history,
     ]) {
-      final bloc = GetComicInfoBloc(StringSelectCubit());
-      addTearDown(bloc.close);
-      bloc.add(
-        GetComicInfoEvent(
-          comicId: localId,
-          from: kLocalComicPluginId,
-          type: type,
-        ),
-      );
-      final state = await bloc.stream.firstWhere(
-        (s) => s.status == GetComicInfoStatus.success,
-      );
+      final container = _createContainer();
+      await container
+          .read(comicInfoProvider.notifier)
+          .load(comicId: localId, from: kLocalComicPluginId, type: type);
+      final state = container.read(comicInfoProvider);
+      expect(state.status, GetComicInfoStatus.success);
       expect(state.allInfo!.comicInfo.title, 'Local');
       expect(state.comicInfo, isA<UnifiedComicDownload>());
       expect(state.comicId, localId);
@@ -272,18 +250,16 @@ void main() {
   });
 
   test('本地导入记录缺失时直接失败，不回退幽灵插件', () async {
-    final bloc = GetComicInfoBloc(StringSelectCubit());
-    addTearDown(bloc.close);
-    bloc.add(
-      const GetComicInfoEvent(
-        comicId: 'local_missing',
-        from: kLocalComicPluginId,
-        type: ComicEntryType.favorite,
-      ),
-    );
-    final state = await bloc.stream.firstWhere(
-      (s) => s.status == GetComicInfoStatus.failure,
-    );
+    final container = _createContainer();
+    await container
+        .read(comicInfoProvider.notifier)
+        .load(
+          comicId: 'local_missing',
+          from: kLocalComicPluginId,
+          type: ComicEntryType.download,
+        );
+    final state = container.read(comicInfoProvider);
+    expect(state.status, GetComicInfoStatus.failure);
     expect(state.result, contains(t.comicEdit.notFound));
   });
 }

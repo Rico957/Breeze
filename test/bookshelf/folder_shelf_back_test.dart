@@ -1,13 +1,11 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_bloc.dart';
-import 'package:zephyr/page/bookshelf/cubit/bookshelf_search_cubit.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/service/comic_folder_service.dart';
 import 'package:zephyr/page/bookshelf/service/comic_link_service.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_item.dart';
@@ -122,28 +120,32 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MultiBlocProvider(
-          providers: [
-            BlocProvider<BookshelfSearchCubit>(
-              create: (_) => BookshelfSearchCubit(),
-            ),
-          ],
-          child: MaterialApp(
-            home: Scaffold(body: FolderShelfPage(mode: mode, isActive: true)),
-          ),
+        child: MaterialApp(
+          home: Scaffold(body: FolderShelfPage(mode: mode, isActive: true)),
         ),
       ),
     );
   }
 
-  /// 取页面内部的 bloc：FolderShelfPage 自己创建 BlocProvider，
-  /// 从 BlocConsumer 的 context 向上读。
-  FolderShelfBloc shelfBlocOf(WidgetTester tester) {
-    final finder = find.byWidgetPredicate(
-      (widget) => widget is BlocConsumer<FolderShelfBloc, FolderShelfState>,
-    );
-    return BlocProvider.of<FolderShelfBloc>(tester.element(finder));
+  FolderShelfState shelfStateOf(WidgetTester tester, [ShelfPageMode? mode]) {
+    final element = tester.element(find.byType(FolderShelfPage));
+    final resolvedMode = mode ?? (element.widget as FolderShelfPage).mode;
+    final container = ProviderScope.containerOf(element, listen: false);
+    return container.read(folderShelfProvider(resolvedMode));
   }
+
+  FolderShelf shelfNotifierOf(WidgetTester tester, [ShelfPageMode? mode]) {
+    final element = tester.element(find.byType(FolderShelfPage));
+    final resolvedMode = mode ?? (element.widget as FolderShelfPage).mode;
+    final container = ProviderScope.containerOf(element, listen: false);
+    return container.read(folderShelfProvider(resolvedMode).notifier);
+  }
+
+  ProviderContainer shelfContainerOf(WidgetTester tester) =>
+      ProviderScope.containerOf(
+        tester.element(find.byType(FolderShelfPage)),
+        listen: false,
+      );
 
   /// 主列表（GridView / CustomScrollView）的滚动位置；空态/加载态返回 null。
   double? shelfOffset(WidgetTester tester) {
@@ -167,10 +169,10 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 200)),
       );
       await tester.pump();
-      final state = shelfBlocOf(tester).state;
+      final state = shelfStateOf(tester);
       if (!state.isLoading && predicate(state.currentPath)) return;
     }
-    throw StateError('等待书架路径超时（当前 "${shelfBlocOf(tester).state.currentPath}"）');
+    throw StateError('等待书架路径超时（当前 "${shelfStateOf(tester).currentPath}"）');
   }
 
   /// 等列表滚动位置回到 [expected]（帧后恢复是异步的，多推几帧）。
@@ -360,12 +362,7 @@ void main() {
     await tester.tap(find.text(visibleName));
     // 进子文件夹后面包屑仍显示文件夹名，不能用文本消失断言；
     // 等 bloc 路径切过去，再断言已回顶。
-    String currentPath() => tester
-        .state<ScrollableState>(find.byType(Scrollable).first)
-        .context
-        .read<FolderShelfBloc>()
-        .state
-        .currentPath;
+    String currentPath() => shelfStateOf(tester).currentPath;
     for (var i = 0; i < 150; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 200)),
@@ -441,30 +438,29 @@ void main() {
       await waitFor(tester, cards, '等待书架卡片');
       final first = tester.getCenter(cards.first);
       final second = tester.getCenter(cards.at(1));
-      final bloc = shelfBlocOf(tester);
       final press = await tester.startGesture(first);
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
       await press.moveTo(second);
       await press.up();
       await tester.pump();
-      expect(bloc.state.selectionMode, isFalse);
+      expect(shelfStateOf(tester).selectionMode, isFalse);
 
       final button = find.text(t.bookshelf.multiSelect).hitTestable().last;
       final drag = await tester.startGesture(tester.getCenter(button));
       await drag.moveTo(second);
       await tester.pump();
-      expect(bloc.state.selectedCount, 2);
+      expect(shelfStateOf(tester).selectedCount, 2);
       await drag.moveTo(first);
       await tester.pump();
-      expect(bloc.state.selectedCount, 1);
+      expect(shelfStateOf(tester).selectedCount, 1);
       await drag.moveTo(second);
       await drag.up();
       await tester.pumpAndSettle();
-      expect(bloc.state.selectedCount, 2);
+      expect(shelfStateOf(tester).selectedCount, 2);
       await tester.dragFrom(first, second - first);
       await tester.pumpAndSettle();
-      expect(bloc.state.selectedCount, 0);
+      expect(shelfStateOf(tester).selectedCount, 0);
 
       if (history) {
         final nextRow = cards
@@ -476,7 +472,7 @@ void main() {
           Offset(0, nextRow.dy - first.dy),
         );
         await tester.pumpAndSettle();
-        expect(bloc.state.selectedCount, greaterThan(2));
+        expect(shelfStateOf(tester).selectedCount, greaterThan(2));
         await tester.pump(const Duration(seconds: 5));
       }
     });
@@ -497,7 +493,7 @@ void main() {
       tester,
       find.text(t.bookshelf.multiSelect).hitTestable(),
     );
-    expect(shelfBlocOf(tester).state.selectedFolderPaths, {'/f00'});
+    expect(shelfStateOf(tester).selectedFolderPaths, {'/f00'});
   }
 
   Future<void> openFolderAction(WidgetTester tester, String label) async {
@@ -521,11 +517,10 @@ void main() {
     await pumpShelf(tester);
     final covers = find.byType(CoverWidget);
     await waitFor(tester, covers, '等待漫画加载');
-    final bloc = shelfBlocOf(tester);
-    bloc.add(const FolderShelfSelectRange({}, keys));
+    shelfNotifierOf(tester).selectRange({}, keys);
     await tester.pumpAndSettle();
     final starts = [for (var i = 0; i < 3; i++) tester.getCenter(covers.at(i))];
-    final top = bloc.state.comics.first.id;
+    final top = shelfStateOf(tester).comics.first.id;
     await openFolderAction(tester, t.bookshelf.newFolder);
     await tester.tap(find.text(t.common.ok).hitTestable());
     await tester.pump();
@@ -557,7 +552,7 @@ void main() {
     expect(layers.map((layer) => tester.getSize(find.byWidget(layer))), sizes);
     await tester.pumpAndSettle();
     expect(overlay, findsNothing);
-    expect(bloc.state.folderCovers.values.single.id, top);
+    expect(shelfStateOf(tester).folderCovers.values.single.id, top);
   });
 
   testWidgets('仅点叉号移除待添加项，补选后创建并保留子目录', (tester) async {
@@ -590,7 +585,7 @@ void main() {
     await tapAndSettle(tester, find.text(t.common.ok).hitTestable());
     await waitForItemText(tester, 'group');
     await tester.pumpAndSettle();
-    expect(shelfBlocOf(tester).state.selectionMode, isFalse);
+    expect(shelfStateOf(tester).selectionMode, isFalse);
     await tester.runAsync(() async {
       for (final folder in ['f00', 'f01']) {
         expect(
@@ -635,7 +630,7 @@ void main() {
     expect(find.byTooltip('/f01'), findsOneWidget);
     await tester.tap(find.text(t.common.cancel).hitTestable());
     await tester.pumpAndSettle();
-    expect(shelfBlocOf(tester).state.selectedFolderPaths, {'/f00'});
+    expect(shelfStateOf(tester).selectedFolderPaths, {'/f00'});
   });
 
   testWidgets('普通创建留空自动避开同名文件夹', (tester) async {
@@ -653,8 +648,11 @@ void main() {
     await tapAndSettle(tester, find.text(t.common.more));
     await tapAndSettle(tester, find.text(t.bookshelf.newFolder).hitTestable());
     final changes = <FolderShelfState>[];
-    final subscription = shelfBlocOf(tester).stream.listen(changes.add);
-    addTearDown(subscription.cancel);
+    final subscription = shelfContainerOf(tester).listen(
+      folderShelfProvider(ShelfPageMode.favorite),
+      (_, next) => changes.add(next),
+    );
+    addTearDown(subscription.close);
     expect(itemText('文件夹 (3)'), findsOneWidget);
     expect(find.byTooltip(t.bookshelf.addItems), findsNothing);
     await tapAndSettle(tester, find.text(t.common.ok).hitTestable());
@@ -680,12 +678,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(t.bookshelf.multiSelect));
     await tester.pumpAndSettle();
-    expect(shelfBlocOf(tester).state.selectionMode, isTrue);
+    expect(shelfStateOf(tester).selectionMode, isTrue);
     await tester.tap(find.byIcon(Icons.close_rounded).hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.arrow_back_rounded).hitTestable());
     await waitForItemText(tester, 'empty');
-    expect(shelfBlocOf(tester).state.isRoot, isTrue);
+    expect(shelfStateOf(tester).isRoot, isTrue);
     await tester.pump(const Duration(seconds: 5));
   });
 
@@ -706,44 +704,39 @@ void main() {
     // 安全区，正是操作条先前被盖住的现场。
     await tester.pumpWidget(
       ProviderScope(
-        child: MultiBlocProvider(
-          providers: [
-            BlocProvider<BookshelfSearchCubit>(
-              create: (_) => BookshelfSearchCubit(),
-            ),
-          ],
-          child: MaterialApp(
-            home: MobileTabScaffold(
-              pages: [
-                FolderShelfPage(mode: ShelfPageMode.favorite, isActive: true),
-              ],
-              items: const [
-                CalmNavItem(
-                  icon: Icons.adjust,
-                  activeIcon: Icons.circle,
-                  label: '导航',
-                ),
-              ],
-              index: 0,
-              onChanged: (_) {},
-              exitOnBack: false,
-            ),
+        child: MaterialApp(
+          home: MobileTabScaffold(
+            pages: [
+              FolderShelfPage(mode: ShelfPageMode.favorite, isActive: true),
+            ],
+            items: const [
+              CalmNavItem(
+                icon: Icons.adjust,
+                activeIcon: Icons.circle,
+                label: '导航',
+              ),
+            ],
+            index: 0,
+            onChanged: (_) {},
+            exitOnBack: false,
           ),
         ),
       ),
     );
 
-    final bloc = shelfBlocOf(tester);
     for (var i = 0; i < 150; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 200)),
       );
       await tester.pump();
-      if (!bloc.state.isLoading && bloc.state.comics.length == 1) break;
+      final state = shelfStateOf(tester);
+      if (!state.isLoading && state.comics.length == 1) break;
     }
-    expect(bloc.state.comics.length, 1);
+    expect(shelfStateOf(tester).comics.length, 1);
 
-    bloc.add(const FolderShelfToggleComicSelection('test:c1'));
+    shelfContainerOf(tester)
+        .read(folderShelfProvider(ShelfPageMode.favorite).notifier)
+        .toggleComicSelection('test:c1');
     await waitFor(tester, find.byType(CalmBatchActionBar), '多选操作条出现');
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -776,7 +769,7 @@ void main() {
     await waitForText(tester, 'f39');
     final rootOffset = await scrollRootDown(tester);
 
-    shelfBlocOf(tester).add(const FolderShelfEnterFolder('/empty'));
+    shelfNotifierOf(tester).enterFolder('/empty');
     await waitForShelfPath(tester, (path) => path == '/empty');
     // 空文件夹是空态单列滚动视图，不挂主列表控制器。
     expect(shelfOffset(tester), isNull);
@@ -822,7 +815,7 @@ void main() {
     await tester.tap(itemText(folderName));
     await waitForShelfPath(tester, (path) => path == '/$folderName');
     await waitForItemText(tester, 'sub');
-    shelfBlocOf(tester).add(const FolderShelfGoBack());
+    shelfNotifierOf(tester).goBack();
     await waitForShelfPath(tester, (path) => path.isEmpty);
     await waitForShelfOffset(tester, rootOffset);
     await tester.pump(const Duration(seconds: 5));

@@ -1,23 +1,23 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/network/http/plugin/unified_comic_plugin.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/page/search/widget/search_bar.dart'
     show showPluginAdvancedSearchDialog;
 import 'package:zephyr/page/search/widget/search_input_dialog.dart';
-import 'package:zephyr/page/search_result/bloc/search_bloc.dart';
+import 'package:zephyr/page/search_result/provider/search_result_provider.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/widgets/toast.dart';
 
-class SearchResultBar extends StatelessWidget implements PreferredSizeWidget {
+class SearchResultBar extends ConsumerWidget implements PreferredSizeWidget {
   const SearchResultBar({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
 
     return AppBar(
@@ -26,48 +26,41 @@ class SearchResultBar extends StatelessWidget implements PreferredSizeWidget {
       backgroundColor: c.bg,
       foregroundColor: c.text,
       surfaceTintColor: Colors.transparent,
-      titleSpacing: 0, // 清除默认边距，完全自定义
-      automaticallyImplyLeading: false, // 禁用默认返回键，我们自己画
-      // 2. 核心内容区域
+      titleSpacing: 0,
+      automaticallyImplyLeading: false,
       title: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // 左侧返回按钮
             CalmIconButton(
               icon: Icons.arrow_back_rounded,
               tooltip: t.common.back,
               onPressed: () => context.maybePop(),
             ),
             if (context.calmMetrics.isPhone) const SizedBox(width: 6),
-
-            // 点击关键词回到搜索页。
             Expanded(
-              child: BlocBuilder<SearchCubit, SearchStates>(
-                builder: (context, state) => SearchQueryField(
-                  query: state.searchKeyword,
-                  hintText: t.search.searchHint,
-                  semanticLabel: t.search.title,
-                  onTap: () => _openSearchPage(context),
-                ),
+              child: Consumer(
+                builder: (context, ref, _) {
+                  final keyword = ref.watch(currentSearchKeywordProvider);
+                  return SearchQueryField(
+                    query: keyword,
+                    hintText: t.search.searchHint,
+                    semanticLabel: t.search.title,
+                    onTap: () => _openSearchPage(context, ref),
+                  );
+                },
               ),
             ),
-
             if (context.calmMetrics.isPhone) const SizedBox(width: 6),
-            // 右侧高级搜索按钮
             CalmIconButton(
               icon: Icons.tune_rounded,
               tooltip: t.search.advancedSearchOptions,
-              onPressed: () {
-                _search(context);
-              },
+              onPressed: () => _search(context, ref),
             ),
           ],
         ),
       ),
-
-      // 3. 底部分割线
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(1),
         child: Divider(height: 1, thickness: 1, color: c.border),
@@ -75,11 +68,9 @@ class SearchResultBar extends StatelessWidget implements PreferredSizeWidget {
     );
   }
 
-  void _openSearchPage(BuildContext context) {
+  void _openSearchPage(BuildContext context, WidgetRef ref) {
     final stack = context.router.stack;
-    if (stack.length <= 1) {
-      return;
-    }
+    if (stack.length <= 1) return;
 
     final previousRoute = stack[stack.length - 2];
     if (previousRoute.name == SearchRoute.name) {
@@ -87,20 +78,20 @@ class SearchResultBar extends StatelessWidget implements PreferredSizeWidget {
       return;
     }
 
+    final sessionId = ref.read(currentSearchSessionIdProvider);
     context.replaceRoute(
       SearchRoute(
         key: ValueKey(const Uuid().v4()),
-        searchState: context.read<SearchCubit>().state,
+        searchState: ref.read(searchQueryProvider(sessionId)),
         aggregateMode: false,
       ),
     );
   }
 
-  Future<void> _search(BuildContext context) async {
-    final searchCubit = context.read<SearchCubit>();
-    // 弹窗以「干净输入」为基：结果页成功一次后 pluginExtern 已经是分页游标
-    // （nextUrl / prevUrl），直接展开会把游标当成用户筛选参数写回输入。
-    final inputStates = withSearchInputExtern(searchCubit.state);
+  Future<void> _search(BuildContext context, WidgetRef ref) async {
+    final sessionId = ref.read(currentSearchSessionIdProvider);
+    final queryProvider = searchQueryProvider(sessionId);
+    final inputStates = withSearchInputExtern(ref.read(queryProvider));
     final source = inputStates.from;
     if (source.trim().isEmpty) {
       showWarningToast(t.search.advancedSearchNotSupported);
@@ -110,9 +101,7 @@ class SearchResultBar extends StatelessWidget implements PreferredSizeWidget {
       source,
       searchInputExtern(inputStates),
     );
-    if (!context.mounted) {
-      return;
-    }
+    if (!context.mounted) return;
     if (scheme == null) {
       showWarningToast(t.search.advancedSearchNotSupported);
       return;
@@ -125,16 +114,15 @@ class SearchResultBar extends StatelessWidget implements PreferredSizeWidget {
     );
 
     if (states == null) return;
-    // 弹窗回写的 extern 只含干净输入 + 本次选择的筛选/排序参数，同步记成新的
-    // 输入基线，后续再展开或订阅都不会带回分页游标。
     final next = states.copyWith(
       inputPluginExtern: Map<String, dynamic>.from(states.pluginExtern),
     );
-    searchCubit.update(next);
+    ref.read(queryProvider.notifier).update(next);
     if (!context.mounted) return;
 
-    final searchBloc = context.read<SearchBloc>();
-    searchBloc.add(SearchEvent().copyWith(searchStates: next));
+    await ref
+        .read(searchResultProvider.notifier)
+        .search(const SearchEvent().copyWith(searchStates: next));
   }
 
   @override

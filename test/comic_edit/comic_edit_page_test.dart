@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/main.dart';
@@ -143,8 +144,10 @@ void main() {
 
   testWidgets('编辑页渲染三个 Tab 与标题', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ComicEditPage(from: 'test', comicId: 'c1'),
+      const ProviderScope(
+        child: MaterialApp(
+          home: ComicEditPage(from: 'test', comicId: 'c1'),
+        ),
       ),
     );
     await settleImages(tester);
@@ -175,8 +178,10 @@ void main() {
 
   testWidgets('标题通过弹窗修改并即时保存', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ComicEditPage(from: 'test', comicId: 'c1'),
+      const ProviderScope(
+        child: MaterialApp(
+          home: ComicEditPage(from: 'test', comicId: 'c1'),
+        ),
       ),
     );
     await settleImages(tester);
@@ -213,8 +218,10 @@ void main() {
 
   testWidgets('删除章节即时生效并弹出确认对话框', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ComicEditPage(from: 'test', comicId: 'c1'),
+      const ProviderScope(
+        child: MaterialApp(
+          home: ComicEditPage(from: 'test', comicId: 'c1'),
+        ),
       ),
     );
     await settleImages(tester);
@@ -252,8 +259,10 @@ void main() {
 
   testWidgets('导入图片先选择章节并默认当前章节', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ComicEditPage(from: 'test', comicId: 'c1'),
+      const ProviderScope(
+        child: MaterialApp(
+          home: ComicEditPage(from: 'test', comicId: 'c1'),
+        ),
       ),
     );
     await settleImages(tester);
@@ -280,8 +289,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ComicEditPage(from: 'test', comicId: 'c1'),
+      const ProviderScope(
+        child: MaterialApp(
+          home: ComicEditPage(from: 'test', comicId: 'c1'),
+        ),
       ),
     );
     await settleImages(tester);

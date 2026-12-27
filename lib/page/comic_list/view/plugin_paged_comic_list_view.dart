@@ -1,15 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:zephyr/page/comic_list/cubit/plugin_paged_comic_list_cubit.dart';
-import 'package:zephyr/page/comic_list/cubit/plugin_paged_comic_list_state.dart';
-import 'package:zephyr/page/comic_list/view/plugin_comic_grid_sliver.dart';
-import 'package:zephyr/widgets/comic_simplify_entry/comic_simplify_entry_mapper.dart';
 import 'package:zephyr/i18n/strings.g.dart';
+import 'package:zephyr/page/comic_list/provider/plugin_paged_comic_list_provider.dart';
+import 'package:zephyr/page/comic_list/view/plugin_comic_grid_sliver.dart';
 import 'package:zephyr/ui/ui.dart';
+import 'package:zephyr/widgets/comic_simplify_entry/comic_simplify_entry_mapper.dart';
 import 'package:zephyr/widgets/error_view.dart';
 
-export 'package:zephyr/page/comic_list/cubit/plugin_paged_comic_list_cubit.dart';
-export 'package:zephyr/page/comic_list/cubit/plugin_paged_comic_list_state.dart';
+export 'package:zephyr/page/comic_list/provider/plugin_paged_comic_list_provider.dart';
 
 class PluginPagedComicListView extends StatelessWidget {
   const PluginPagedComicListView({
@@ -45,16 +45,20 @@ class PluginPagedComicListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => PluginPagedComicListCubit(
-        pluginId: pluginId,
-        fnPath: fnPath,
-        coreBuilder: coreBuilder,
-        externBuilder: externBuilder,
-        initialPage: initialPage,
-        onPageChanged: onPageChanged,
-        suppressNeedLoginEvent: suppressNeedLoginEvent,
-      )..loadInitial(),
+    final config = PluginPagedComicListConfig(
+      pluginId: pluginId,
+      fnPath: fnPath,
+      coreBuilder: coreBuilder,
+      externBuilder: externBuilder,
+      initialPage: initialPage,
+      onPageChanged: onPageChanged,
+      suppressNeedLoginEvent: suppressNeedLoginEvent,
+    );
+    return ProviderScope(
+      overrides: [
+        pluginPagedComicListConfigProvider.overrideWithValue(config),
+        pluginPagedComicListProvider.overrideWith(PluginPagedComicList.new),
+      ],
       child: _PluginPagedComicListBody(
         shrinkWrap: shrinkWrap,
         physics: physics,
@@ -67,7 +71,7 @@ class PluginPagedComicListView extends StatelessWidget {
   }
 }
 
-class _PluginPagedComicListBody extends StatefulWidget {
+class _PluginPagedComicListBody extends ConsumerStatefulWidget {
   const _PluginPagedComicListBody({
     required this.shrinkWrap,
     required this.physics,
@@ -85,11 +89,12 @@ class _PluginPagedComicListBody extends StatefulWidget {
   final double bottomPadding;
 
   @override
-  State<_PluginPagedComicListBody> createState() =>
+  ConsumerState<_PluginPagedComicListBody> createState() =>
       _PluginPagedComicListBodyState();
 }
 
-class _PluginPagedComicListBodyState extends State<_PluginPagedComicListBody>
+class _PluginPagedComicListBodyState
+    extends ConsumerState<_PluginPagedComicListBody>
     with AutomaticKeepAliveClientMixin {
   final ScrollController scrollController = CalmScrollController();
 
@@ -100,6 +105,10 @@ class _PluginPagedComicListBodyState extends State<_PluginPagedComicListBody>
   void initState() {
     super.initState();
     scrollController.addListener(_onScroll);
+    Future.microtask(() {
+      if (!mounted) return;
+      unawaited(ref.read(pluginPagedComicListProvider.notifier).loadInitial());
+    });
   }
 
   @override
@@ -112,45 +121,39 @@ class _PluginPagedComicListBodyState extends State<_PluginPagedComicListBody>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final state = ref.watch(pluginPagedComicListProvider);
     return RefreshIndicator(
-      onRefresh: () => context.read<PluginPagedComicListCubit>().loadInitial(),
-      child: BlocBuilder<PluginPagedComicListCubit, PluginPagedComicListState>(
-        builder: (context, state) {
-          switch (state.status) {
-            case PluginPagedComicListStatus.initial:
-              return const CustomScrollView(
-                physics: AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Center(child: CalmLoading(size: 22)),
-                  ),
-                ],
-              ).withWindowsWheel();
-            case PluginPagedComicListStatus.failure:
-              return CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: ErrorView(
-                      errorMessage:
-                          '${state.result}\n${t.comicList.loadFailedRetry}',
-                      loginPluginId: state.loginPluginId,
-                      onRetry: () => context
-                          .read<PluginPagedComicListCubit>()
-                          .loadInitial(),
-                    ),
-                  ),
-                ],
-              ).withWindowsWheel();
-            case PluginPagedComicListStatus.loadingMore:
-            case PluginPagedComicListStatus.loadingMoreFailure:
-            case PluginPagedComicListStatus.success:
-              return _buildContent(context, state);
-          }
-        },
-      ),
+      onRefresh: () =>
+          ref.read(pluginPagedComicListProvider.notifier).loadInitial(),
+      child: switch (state.status) {
+        PluginPagedComicListStatus.initial => const CustomScrollView(
+          physics: AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CalmLoading(size: 22)),
+            ),
+          ],
+        ).withWindowsWheel(),
+        PluginPagedComicListStatus.failure => CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: ErrorView(
+                errorMessage: '${state.result}\n${t.comicList.loadFailedRetry}',
+                loginPluginId: state.loginPluginId,
+                onRetry: () => unawaited(
+                  ref.read(pluginPagedComicListProvider.notifier).loadInitial(),
+                ),
+              ),
+            ),
+          ],
+        ).withWindowsWheel(),
+        PluginPagedComicListStatus.loadingMore ||
+        PluginPagedComicListStatus.loadingMoreFailure ||
+        PluginPagedComicListStatus.success => _buildContent(context, state),
+      },
     );
   }
 
@@ -188,9 +191,11 @@ class _PluginPagedComicListBodyState extends State<_PluginPagedComicListBody>
       isLoadingMore: state.status == PluginPagedComicListStatus.loadingMore,
       loadMoreFailed:
           state.status == PluginPagedComicListStatus.loadingMoreFailure,
-      onRetryLoadMore: () =>
-          context.read<PluginPagedComicListCubit>().retryLoadMore(),
-      onLoadMore: () => context.read<PluginPagedComicListCubit>().loadMore(),
+      onRetryLoadMore: () => unawaited(
+        ref.read(pluginPagedComicListProvider.notifier).retryLoadMore(),
+      ),
+      onLoadMore: () =>
+          unawaited(ref.read(pluginPagedComicListProvider.notifier).loadMore()),
       shrinkWrap: widget.shrinkWrap,
       physics: widget.physics ?? const AlwaysScrollableScrollPhysics(),
       collectionTargetId: widget.collectionTargetId,
@@ -202,7 +207,7 @@ class _PluginPagedComicListBodyState extends State<_PluginPagedComicListBody>
 
   void _onScroll() {
     if (_isBottom) {
-      context.read<PluginPagedComicListCubit>().loadMore();
+      unawaited(ref.read(pluginPagedComicListProvider.notifier).loadMore());
     }
   }
 

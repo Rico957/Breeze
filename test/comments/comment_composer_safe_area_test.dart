@@ -1,9 +1,8 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comments/cubit/comments_cubit.dart';
+import 'package:zephyr/page/comments/provider/comments_provider.dart';
 import 'package:zephyr/page/comments/view/plugin_comments_scaffold.dart';
 import 'package:zephyr/ui/ui.dart';
 
@@ -37,12 +36,14 @@ void main() {
     await tester.pump();
 
     // 不加载真实图源，直接呈现允许评论的离线状态。
-    final cubit = tester
-        .element(find.byType(CalmPageScaffold))
-        .read<CommentsCubit>();
-    cubit.emit(
-      const CommentsViewState(canCommentComic: true, hasReachedMax: true),
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CalmPageScaffold)),
     );
+    container
+        .read(commentsProvider(from: '', comicId: 'test').notifier)
+        .debugSetState(
+          const CommentsViewState(canCommentComic: true, hasReachedMax: true),
+        );
     await tester.pump();
     await tester.pump();
 
@@ -100,12 +101,14 @@ void main() {
     );
     await tester.pump();
 
-    final cubit = tester
-        .element(find.byType(CalmPageScaffold))
-        .read<CommentsCubit>();
-    cubit.emit(
-      const CommentsViewState(hasReachedMax: false, canCommentComic: false),
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CalmPageScaffold)),
     );
+    container
+        .read(commentsProvider(from: '', comicId: 'test').notifier)
+        .debugSetState(
+          const CommentsViewState(hasReachedMax: false, canCommentComic: false),
+        );
     await tester.pump();
     await tester.pump();
 

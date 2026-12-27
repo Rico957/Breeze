@@ -29,7 +29,7 @@ Breeze 通过插件聚合不同图源，各图源的评论模式并不一致：
 | 位置 | 当前职责与行为 |
 | --- | --- |
 | `lib/page/comments/model/comment_item.dart` | `CommentItem` 包含作者、正文、时间、`replyCount`、递归 `replies` 和 `extern`；没有直接回复对象、讨论串归属或引用摘要字段。 |
-| `lib/page/comments/cubit/comments_cubit.dart` | 调用 `getCommentFeed`、`loadCommentReplies`、`postComment` 和 `postCommentReply`；管理主列表、置顶列表与各评论的回复分页。 |
+| `lib/page/comments/provider/comments_provider.dart` | 调用 `getCommentFeed`、`loadCommentReplies`、`postComment` 和 `postCommentReply`；管理主列表、置顶列表与各评论的回复分页。 |
 | `lib/page/comments/view/plugin_comments_scaffold.dart` | 展示主评论与一层回复；通过 `!isReply` 限制楼内评论继续展开或被回复。 |
 
 当前已有以下基础：

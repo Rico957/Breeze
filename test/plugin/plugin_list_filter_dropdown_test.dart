@@ -1,8 +1,9 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zephyr/page/comic_list/cubit/comic_list_cubit.dart';
 import 'package:zephyr/page/comic_list/models/comic_list_scene.dart';
 import 'package:zephyr/page/comic_list/models/list_filter_bundle.dart';
+import 'package:zephyr/page/comic_list/provider/comic_list_provider.dart';
 import 'package:zephyr/page/comic_list/scene_filter/plugin_list_filter_dialog.dart';
 import 'package:zephyr/page/comic_list/scene_filter/plugin_list_filter_schema.dart';
 import 'package:zephyr/ui/ui.dart';
@@ -383,7 +384,7 @@ void main() {
     expect(result?.jumpPage, 9);
   });
 
-  test('ComicListCubit manages page jump and filter reset semantics', () async {
+  test('ComicList manages page jump and filter reset semantics', () async {
     final sceneNoFilter = ComicListScene.fromMap({
       'title': '最新更新',
       'body': {
@@ -391,34 +392,41 @@ void main() {
       },
     }, source: 'test-plugin');
 
-    final cubit = ComicListCubit(initialScene: sceneNoFilter);
-    addTearDown(cubit.close);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final sessionId = createComicListSession(
+      ComicListSessionConfig(initialScene: sceneNoFilter),
+    );
+    final provider = comicListProvider(sessionId);
+    final sub = container.listen(provider, (_, _) {});
+    addTearDown(sub.close);
+    final notifier = container.read(provider.notifier);
 
-    expect(cubit.state.canOpenFilter, isTrue);
-    expect(cubit.state.hasActiveFilter, isFalse);
-    expect(cubit.state.startPage, 1);
-    expect(cubit.state.currentPage, 1);
+    expect(container.read(provider).canOpenFilter, isTrue);
+    expect(container.read(provider).hasActiveFilter, isFalse);
+    expect(container.read(provider).startPage, 1);
+    expect(container.read(provider).currentPage, 1);
 
     // 滚动翻页只更新 currentPage，不改变 startPage 与 pageJumpNonce。
-    cubit.updateCurrentPage(4);
-    expect(cubit.state.currentPage, 4);
-    expect(cubit.state.startPage, 1);
-    expect(cubit.state.pageJumpNonce, 0);
-    expect(cubit.state.hasActiveFilter, isFalse);
+    notifier.updateCurrentPage(4);
+    expect(container.read(provider).currentPage, 4);
+    expect(container.read(provider).startPage, 1);
+    expect(container.read(provider).pageJumpNonce, 0);
+    expect(container.read(provider).hasActiveFilter, isFalse);
 
     // 跳页到第 8 页。
-    cubit.applyFilterResult(jumpPage: 8);
-    expect(cubit.state.startPage, 8);
-    expect(cubit.state.currentPage, 8);
-    expect(cubit.state.pageJumpNonce, 1);
-    expect(cubit.state.hasActiveFilter, isTrue);
+    notifier.applyFilterResult(jumpPage: 8);
+    expect(container.read(provider).startPage, 8);
+    expect(container.read(provider).currentPage, 8);
+    expect(container.read(provider).pageJumpNonce, 1);
+    expect(container.read(provider).hasActiveFilter, isTrue);
 
     // 滚动到第 10 页后再跳回第 8 页，pageJumpNonce 必须自增以强制重新加载。
-    cubit.updateCurrentPage(10);
-    cubit.applyFilterResult(jumpPage: 8);
-    expect(cubit.state.startPage, 8);
-    expect(cubit.state.currentPage, 8);
-    expect(cubit.state.pageJumpNonce, 2);
+    notifier.updateCurrentPage(10);
+    notifier.applyFilterResult(jumpPage: 8);
+    expect(container.read(provider).startPage, 8);
+    expect(container.read(provider).currentPage, 8);
+    expect(container.read(provider).pageJumpNonce, 2);
 
     // 注入筛选 bundle 后测试筛选变更与跳页组合。
     final bundle = ListFilterBundle(
@@ -450,31 +458,33 @@ void main() {
       }),
       defaultSelections: const {'sort': 'dd'},
     );
-    cubit.emit(
-      cubit.state.copyWith(
-        filterBundle: bundle,
-        filterSelections: const {'sort': 'dd'},
-      ),
+    notifier.debugSetState(
+      container
+          .read(provider)
+          .copyWith(
+            filterBundle: bundle,
+            filterSelections: const {'sort': 'dd'},
+          ),
     );
 
     // 筛选未变且未填跳页：保持现状不重载。
-    final nonceBeforeNoop = cubit.state.pageJumpNonce;
-    cubit.applyFilterResult(selections: const {'sort': 'dd'});
-    expect(cubit.state.pageJumpNonce, nonceBeforeNoop);
-    expect(cubit.state.startPage, 8);
+    final nonceBeforeNoop = container.read(provider).pageJumpNonce;
+    notifier.applyFilterResult(selections: const {'sort': 'dd'});
+    expect(container.read(provider).pageJumpNonce, nonceBeforeNoop);
+    expect(container.read(provider).startPage, 8);
 
     // 筛选变化且未填跳页：自动重置回第 1 页。
-    cubit.applyFilterResult(selections: const {'sort': 'vd'});
-    expect(cubit.state.filterSelections, {'sort': 'vd'});
-    expect(cubit.state.startPage, 1);
-    expect(cubit.state.currentPage, 1);
-    expect(cubit.state.pageJumpNonce, nonceBeforeNoop + 1);
+    notifier.applyFilterResult(selections: const {'sort': 'vd'});
+    expect(container.read(provider).filterSelections, {'sort': 'vd'});
+    expect(container.read(provider).startPage, 1);
+    expect(container.read(provider).currentPage, 1);
+    expect(container.read(provider).pageJumpNonce, nonceBeforeNoop + 1);
 
     // 筛选变化同时指定跳页：直接跳到目标页。
-    cubit.applyFilterResult(selections: const {'sort': 'dd'}, jumpPage: 6);
-    expect(cubit.state.filterSelections, {'sort': 'dd'});
-    expect(cubit.state.startPage, 6);
-    expect(cubit.state.currentPage, 6);
-    expect(cubit.state.pageJumpNonce, nonceBeforeNoop + 2);
+    notifier.applyFilterResult(selections: const {'sort': 'dd'}, jumpPage: 6);
+    expect(container.read(provider).filterSelections, {'sort': 'dd'});
+    expect(container.read(provider).startPage, 6);
+    expect(container.read(provider).currentPage, 6);
+    expect(container.read(provider).pageJumpNonce, nonceBeforeNoop + 2);
   });
 }

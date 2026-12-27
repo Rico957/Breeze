@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
@@ -81,23 +82,25 @@ void main() {
     }) async {
       Set<String>? picked;
       await tester.pumpWidget(
-        MaterialApp(
-          key: UniqueKey(),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: ElevatedButton(
-                  onPressed: () async {
-                    picked = await showFolderTargetPicker(
-                      context,
-                      type: ComicFolderType.favorite,
-                      multiSelect: multiSelect,
-                      allowCreateFolder: false,
-                      initialFolders: folders,
-                      initialFolderCovers: folderCovers,
-                    );
-                  },
-                  child: const Text('open'),
+        ProviderScope(
+          child: MaterialApp(
+            key: UniqueKey(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      picked = await showFolderTargetPicker(
+                        context,
+                        type: ComicFolderType.favorite,
+                        multiSelect: multiSelect,
+                        allowCreateFolder: false,
+                        initialFolders: folders,
+                        initialFolderCovers: folderCovers,
+                      );
+                    },
+                    child: const Text('open'),
+                  ),
                 ),
               ),
             ),
@@ -131,20 +134,22 @@ void main() {
 
     testWidgets('新建文件夹入口位于根目录行右侧', (tester) async {
       await tester.pumpWidget(
-        MaterialApp(
-          key: UniqueKey(),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: ElevatedButton(
-                  onPressed: () => showFolderTargetPicker(
-                    context,
-                    type: ComicFolderType.favorite,
-                    allowCreateFolder: true,
-                    initialFolders: [_folder('f1', '文件夹', createdAt: 10)],
-                    initialFolderCovers: const {},
+        ProviderScope(
+          child: MaterialApp(
+            key: UniqueKey(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => showFolderTargetPicker(
+                      context,
+                      type: ComicFolderType.favorite,
+                      allowCreateFolder: true,
+                      initialFolders: [_folder('f1', '文件夹', createdAt: 10)],
+                      initialFolderCovers: const {},
+                    ),
+                    child: const Text('open'),
                   ),
-                  child: const Text('open'),
                 ),
               ),
             ),
@@ -181,23 +186,25 @@ void main() {
 
       Set<String>? picked;
       await tester.pumpWidget(
-        MaterialApp(
-          key: UniqueKey(),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: ElevatedButton(
-                  onPressed: () async {
-                    picked = await showFolderTargetPicker(
-                      context,
-                      type: ComicFolderType.favorite,
-                      multiSelect: true,
-                      allowCreateFolder: false,
-                      initialFolders: folders,
-                      initialFolderCovers: const {},
-                    );
-                  },
-                  child: const Text('open'),
+        ProviderScope(
+          child: MaterialApp(
+            key: UniqueKey(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      picked = await showFolderTargetPicker(
+                        context,
+                        type: ComicFolderType.favorite,
+                        multiSelect: true,
+                        allowCreateFolder: false,
+                        initialFolders: folders,
+                        initialFolderCovers: const {},
+                      );
+                    },
+                    child: const Text('open'),
+                  ),
                 ),
               ),
             ),

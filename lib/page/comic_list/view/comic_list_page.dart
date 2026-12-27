@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comic_list/cubit/comic_list_cubit.dart';
 import 'package:zephyr/page/comic_list/models/comic_list_scene.dart';
+import 'package:zephyr/page/comic_list/provider/comic_list_provider.dart';
 import 'package:zephyr/page/comic_list/scene_filter/plugin_list_filter_dialog.dart';
 import 'package:zephyr/page/comic_list/scene_filter/plugin_list_filter_schema.dart';
 import 'package:zephyr/page/comic_list/view/plugin_paged_comic_list_view.dart';
@@ -13,7 +14,7 @@ import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/widgets/error_view.dart';
 
 @RoutePage()
-class ComicListPage extends StatelessWidget {
+class ComicListPage extends StatefulWidget {
   const ComicListPage({
     super.key,
     this.title,
@@ -30,22 +31,35 @@ class ComicListPage extends StatelessWidget {
   final String? sceneBundleFnPathFallback;
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => ComicListCubit(
-        initialScene: scene,
-        sceneSource: sceneSource,
-        sceneBundleFnPath: sceneBundleFnPath,
-        sceneBundleFnPathFallback: sceneBundleFnPathFallback,
+  State<ComicListPage> createState() => _ComicListPageState();
+}
+
+class _ComicListPageState extends State<ComicListPage> {
+  late final String _sessionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessionId = createComicListSession(
+      ComicListSessionConfig(
+        initialScene: widget.scene,
+        sceneSource: widget.sceneSource,
+        sceneBundleFnPath: widget.sceneBundleFnPath,
+        sceneBundleFnPathFallback: widget.sceneBundleFnPathFallback,
       ),
-      child: _ComicListView(title: title),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _ComicListView(sessionId: _sessionId, title: widget.title);
   }
 }
 
 class _ComicListView extends ConsumerStatefulWidget {
-  const _ComicListView({this.title});
+  const _ComicListView({required this.sessionId, this.title});
 
+  final String sessionId;
   final String? title;
 
   @override
@@ -57,33 +71,32 @@ class _ComicListViewState extends ConsumerState<_ComicListView>
   @override
   bool get wantKeepAlive => true;
 
+  ComicListProvider get _provider => comicListProvider(widget.sessionId);
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return BlocBuilder<ComicListCubit, ComicListState>(
-      builder: (context, state) {
-        final pageTitle =
-            widget.title ?? (state.scene?.title ?? t.comicList.defaultTitle);
+    final state = ref.watch(_provider);
+    final pageTitle =
+        widget.title ?? (state.scene?.title ?? t.comicList.defaultTitle);
 
-        return CalmPageScaffold(
-          title: pageTitle,
-          // 漫画宫格需要占满整行（桌面端也铺满），限宽交给宫格自身的断点。
-          maxContentWidth: null,
-          actions: [
-            CalmAnimatedAction(
-              child: state.canOpenFilter
-                  ? CalmIconButton(
-                      icon: Icons.tune_rounded,
-                      tooltip: t.comicList.filter,
-                      selected: state.hasActiveFilter,
-                      onPressed: () => _openFilterDialog(context),
-                    )
-                  : null,
-            ),
-          ],
-          body: _buildBody(context, state),
-        );
-      },
+    return CalmPageScaffold(
+      title: pageTitle,
+      // 漫画宫格需要占满整行（桌面端也铺满），限宽交给宫格自身的断点。
+      maxContentWidth: null,
+      actions: [
+        CalmAnimatedAction(
+          child: state.canOpenFilter
+              ? CalmIconButton(
+                  icon: Icons.tune_rounded,
+                  tooltip: t.comicList.filter,
+                  selected: state.hasActiveFilter,
+                  onPressed: () => _openFilterDialog(context),
+                )
+              : null,
+        ),
+      ],
+      body: _buildBody(context, state),
     );
   }
 
@@ -108,7 +121,7 @@ class _ComicListViewState extends ConsumerState<_ComicListView>
         ErrorView(
           errorMessage: state.sceneError!,
           loginPluginId: state.sceneLoginPluginId,
-          onRetry: () => context.read<ComicListCubit>().reload(),
+          onRetry: () => unawaited(ref.read(_provider.notifier).reload()),
         ),
       );
     }
@@ -126,7 +139,7 @@ class _ComicListViewState extends ConsumerState<_ComicListView>
         ErrorView(
           errorMessage: state.filterError!,
           loginPluginId: state.filterLoginPluginId,
-          onRetry: () => context.read<ComicListCubit>().loadFilter(),
+          onRetry: () => unawaited(ref.read(_provider.notifier).loadFilter()),
         ),
       );
     }
@@ -170,7 +183,7 @@ class _ComicListViewState extends ConsumerState<_ComicListView>
       fnPath: request.fnPath,
       initialPage: state.startPage,
       onPageChanged: (page) =>
-          context.read<ComicListCubit>().updateCurrentPage(page),
+          ref.read(_provider.notifier).updateCurrentPage(page),
       coreBuilder: (page) => {...listCore, 'page': page},
       externBuilder: (_) => listExtern,
       collectionTargetId: collectionTargetId,
@@ -199,36 +212,30 @@ class _ComicListViewState extends ConsumerState<_ComicListView>
   }
 
   Future<void> _openFilterDialog(BuildContext context) async {
-    final cubit = context.read<ComicListCubit>();
+    final notifier = ref.read(_provider.notifier);
+    var current = ref.read(_provider);
 
-    if (cubit.state.requiresFilter && !cubit.state.hasResolvedFilter) {
-      await cubit.loadFilter();
+    if (current.requiresFilter && !current.hasResolvedFilter) {
+      await notifier.loadFilter();
     }
+    if (!context.mounted) return;
 
-    if (!context.mounted) {
-      return;
-    }
-
-    final bundle = cubit.state.filterBundle;
-    if (cubit.state.requiresFilter && bundle == null) {
-      return;
-    }
+    current = ref.read(_provider);
+    final bundle = current.filterBundle;
+    if (current.requiresFilter && bundle == null) return;
 
     final result = await PluginListFilterDialog.show(
       context,
       scheme:
           bundle?.scheme ?? const PluginListFilterSchema(title: '', fields: []),
-      initialSelections: cubit.state.filterSelections.isNotEmpty
-          ? cubit.state.filterSelections
+      initialSelections: current.filterSelections.isNotEmpty
+          ? current.filterSelections
           : (bundle?.defaultSelections ?? const <String, String>{}),
-      currentPage: cubit.state.currentPage,
+      currentPage: current.currentPage,
     );
 
-    if (result == null || !context.mounted) {
-      return;
-    }
-
-    cubit.applyFilterResult(
+    if (result == null || !context.mounted) return;
+    notifier.applyFilterResult(
       selections: result.selections,
       jumpPage: result.jumpPage,
     );

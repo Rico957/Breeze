@@ -1,21 +1,20 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/plugin_store/cubit/plugin_store_cubit.dart';
 import 'package:zephyr/page/plugin_store/models/cloud_plugin_item.dart';
+import 'package:zephyr/page/plugin_store/provider/plugin_store_provider.dart';
 import 'package:zephyr/page/plugin_store/view/plugin_store_page.dart';
 import 'package:zephyr/page/plugin_store/widgets/cloud_plugin_card.dart';
 
-class _StoreCubit extends PluginStoreCubit {
-  _StoreCubit() {
-    emit(
-      PluginStoreState(
-        cloudPlugins: [
-          for (var i = 0; i < 12; i++)
-            CloudPluginItem.fromJson({'repo': 'owner/plugin-$i'}),
-        ],
-      ),
+class _FakePluginStore extends PluginStore {
+  @override
+  PluginStoreState build() {
+    return PluginStoreState(
+      cloudPlugins: [
+        for (var i = 0; i < 12; i++)
+          CloudPluginItem.fromJson({'repo': 'owner/plugin-$i'}),
+      ],
     );
   }
 }
@@ -31,11 +30,9 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: BlocProvider<PluginStoreCubit>(
-          create: (_) => _StoreCubit(),
-          child: const PluginStorePageContent(),
-        ),
+      ProviderScope(
+        overrides: [pluginStoreProvider.overrideWith(_FakePluginStore.new)],
+        child: const MaterialApp(home: PluginStorePageContent()),
       ),
     );
 

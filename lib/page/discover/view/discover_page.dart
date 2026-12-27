@@ -1,32 +1,35 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/discover/cubit/discover_cubit.dart';
+import 'package:zephyr/page/discover/provider/discover_provider.dart';
 import 'package:zephyr/page/discover/service/discover_router.dart';
 import 'package:zephyr/page/discover/view/plugin_order_dialog.dart';
 import 'package:zephyr/page/discover/widgets/plugin_card.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
-import 'package:zephyr/plugin/plugin_registry_service.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/widgets/toast.dart';
 
 @RoutePage()
-class DiscoverPage extends StatelessWidget {
+class DiscoverPage extends ConsumerStatefulWidget {
   const DiscoverPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => DiscoverCubit()..load(),
-      child: const _DiscoverView(),
-    );
-  }
+  ConsumerState<DiscoverPage> createState() => _DiscoverPageState();
 }
 
-class _DiscoverView extends StatelessWidget {
-  const _DiscoverView();
+class _DiscoverPageState extends ConsumerState<DiscoverPage> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(discoverProvider.notifier).load();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,82 +50,57 @@ class _DiscoverView extends StatelessWidget {
         ),
       ],
       body: RefreshIndicator(
-        onRefresh: () => context.read<DiscoverCubit>().reload(),
+        onRefresh: () => ref.read(discoverProvider.notifier).reload(),
         child: _buildPluginHome(context),
       ),
     );
   }
 
   Widget _buildPluginHome(BuildContext context) {
-    return BlocBuilder<DiscoverCubit, DiscoverState>(
-      builder: (context, state) {
-        final plugins = state.plugins.values.toList();
+    final pluginUuids = ref.watch(
+      discoverProvider.select((s) => s.plugins.keys.toList()),
+    );
 
-        return ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 120),
-          children: [
-            _buildPluginStoreButton(context),
-            const SizedBox(height: 16),
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 120),
+      children: [
+        _buildPluginStoreButton(context),
+        const SizedBox(height: 16),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: CalmSectionHeader(
+            title: t.discover.pluginManagement,
+            countText: pluginUuids.isEmpty ? null : '${pluginUuids.length}',
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (pluginUuids.isEmpty)
+          CalmEmptyState(
+            icon: Icons.extension_outlined,
+            title: t.discover.noPlugins,
+            action: CalmButton(
+              label: t.discover.pluginStore,
+              icon: Icons.storefront_outlined,
+              variant: CalmButtonVariant.tonal,
+              size: CalmButtonSize.xs,
+              onPressed: () => context.pushRoute(const PluginStoreRoute()),
+            ),
+          )
+        else
+          for (final uuid in pluginUuids)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: CalmSectionHeader(
-                title: t.discover.pluginManagement,
-                countText: plugins.isEmpty ? null : '${plugins.length}',
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _DiscoverPluginCardTile(
+                key: ValueKey('discover-plugin-$uuid'),
+                uuid: uuid,
+                onSearch: () => _openPluginSearch(context, uuid),
+                onSettings: (title) =>
+                    _openPluginSettings(context, uuid, title),
               ),
             ),
-            const SizedBox(height: 8),
-            if (plugins.isEmpty)
-              CalmEmptyState(
-                icon: Icons.extension_outlined,
-                title: t.discover.noPlugins,
-                action: CalmButton(
-                  label: t.discover.pluginStore,
-                  icon: Icons.storefront_outlined,
-                  variant: CalmButtonVariant.tonal,
-                  size: CalmButtonSize.xs,
-                  onPressed: () => context.pushRoute(const PluginStoreRoute()),
-                ),
-              )
-            else
-              for (final plugin in plugins)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _buildPluginCard(context, plugin, state),
-                ),
-          ],
-        ).withWindowsWheel();
-      },
-    );
-  }
-
-  Widget _buildPluginCard(
-    BuildContext context,
-    PluginRuntimeState plugin,
-    DiscoverState state,
-  ) {
-    final cubit = context.read<DiscoverCubit>();
-    final info = state.infos[plugin.uuid];
-    final error = state.infoErrors[plugin.uuid];
-
-    return PluginCard(
-      pluginUuid: plugin.uuid,
-      pluginState: plugin,
-      info: info,
-      error: error,
-      isToggling: state.togglingUuids.contains(plugin.uuid),
-      onSearch: () => _openPluginSearch(context, plugin.uuid),
-      onSettings: (title) => _openPluginSettings(context, plugin.uuid, title),
-      onToggleEnabled: (enabled) => cubit.toggleEnabled(plugin.uuid, enabled),
-      onRetry: () => cubit.retryLoadInfo(plugin.uuid),
-      // 卡片动作属于该卡片的插件，必须用它自己的 uuid 派发；
-      // 用全局默认插件（cubit.currentFrom）会把 A 的 fnPath 打到 B 的 bundle。
-      onAction: (action) => DiscoverRouter.route(
-        context,
-        action: action,
-        currentFrom: plugin.uuid,
-      ),
-    );
+      ],
+    ).withWindowsWheel();
   }
 
   Widget _buildPluginStoreButton(BuildContext context) {
@@ -185,8 +163,7 @@ class _DiscoverView extends StatelessWidget {
   }
 
   void _search(BuildContext context) {
-    final cubit = context.read<DiscoverCubit>();
-    final source = cubit.currentFrom;
+    final source = ref.read(discoverProvider.notifier).currentFrom;
     if (source.isEmpty) {
       showErrorToast(t.discover.noPluginForSearch);
       return;
@@ -196,6 +173,42 @@ class _DiscoverView extends StatelessWidget {
         searchState: SearchStates.initial().copyWith(from: source),
         aggregateMode: true,
       ),
+    );
+  }
+}
+
+class _DiscoverPluginCardTile extends ConsumerWidget {
+  const _DiscoverPluginCardTile({
+    super.key,
+    required this.uuid,
+    required this.onSearch,
+    required this.onSettings,
+  });
+
+  final String uuid;
+  final VoidCallback onSearch;
+  final void Function(String title) onSettings;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (:plugin, :info, :error, :toggling) = ref.watch(
+      discoverPluginCardProvider(uuid),
+    );
+    if (plugin == null) return const SizedBox.shrink();
+    final notifier = ref.read(discoverProvider.notifier);
+
+    return PluginCard(
+      pluginUuid: uuid,
+      pluginState: plugin,
+      info: info,
+      error: error,
+      isToggling: toggling,
+      onSearch: onSearch,
+      onSettings: onSettings,
+      onToggleEnabled: (enabled) => notifier.toggleEnabled(uuid, enabled),
+      onRetry: () => notifier.retryLoadInfo(uuid),
+      onAction: (action) =>
+          DiscoverRouter.route(context, action: action, currentFrom: uuid),
     );
   }
 }

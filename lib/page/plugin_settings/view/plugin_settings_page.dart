@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:auto_route/auto_route.dart';
 import 'package:zephyr/plugin/utils/plugin_local_file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zephyr/provider/plugin_registry_provider.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/network/http/plugin/unified_comic_plugin.dart';
-import 'package:zephyr/page/plugin_settings/cubit/plugin_settings_cubit.dart';
 import 'package:zephyr/page/plugin_settings/method/plugin_settings_web_login.dart';
+import 'package:zephyr/page/plugin_settings/provider/plugin_settings_provider.dart';
 import 'package:zephyr/page/plugin_settings/widgets/plugin_settings_content.dart';
 import 'package:zephyr/page/setting/common/setting_ui.dart';
 import 'package:zephyr/plugin/plugin_cloud_update_service.dart';
@@ -27,7 +26,7 @@ import 'package:zephyr/widgets/toast.dart';
 import 'package:zephyr/util/platform/platform_compat.dart';
 
 @RoutePage()
-class PluginSettingsPage extends StatelessWidget {
+class PluginSettingsPage extends ConsumerStatefulWidget {
   const PluginSettingsPage({
     super.key,
     required this.from,
@@ -42,39 +41,10 @@ class PluginSettingsPage extends StatelessWidget {
   final String pluginDisplayName;
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => PluginSettingsCubit()..load(from),
-      child: _PluginSettingsPageView(
-        from: from,
-        pluginUuid: pluginUuid,
-        pluginRuntimeName: pluginRuntimeName,
-        pluginDisplayName: pluginDisplayName,
-      ),
-    );
-  }
+  ConsumerState<PluginSettingsPage> createState() => _PluginSettingsPageState();
 }
 
-class _PluginSettingsPageView extends ConsumerStatefulWidget {
-  const _PluginSettingsPageView({
-    required this.from,
-    required this.pluginUuid,
-    required this.pluginRuntimeName,
-    required this.pluginDisplayName,
-  });
-
-  final String from;
-  final String pluginUuid;
-  final String pluginRuntimeName;
-  final String pluginDisplayName;
-
-  @override
-  ConsumerState<_PluginSettingsPageView> createState() =>
-      _PluginSettingsPageViewState();
-}
-
-class _PluginSettingsPageViewState
-    extends ConsumerState<_PluginSettingsPageView> {
+class _PluginSettingsPageState extends ConsumerState<PluginSettingsPage> {
   StreamSubscription<WebViewObserveEvent>? _webLoginSub;
   PluginWebLoginFlowConfig? _activeWebLogin;
   bool _submittingWebCookie = false;
@@ -434,7 +404,7 @@ class _PluginSettingsPageViewState
       await _stopWebLoginFlow();
       _stopExternalChromiumLoginFlow();
       if (mounted) {
-        await context.read<PluginSettingsCubit>().load(widget.from);
+        await ref.read(pluginSettingsProvider(widget.from).notifier).load();
       }
     } catch (e, stackTrace) {
       logger.e(
@@ -458,7 +428,7 @@ class _PluginSettingsPageViewState
     final debugUrl = pluginState?.debugUrl ?? '';
     final deleted = pluginState?.isDeleted == true;
     final pluginVersion = pluginState?.version ?? '';
-    final state = context.watch<PluginSettingsCubit>().state;
+    final state = ref.watch(pluginSettingsProvider(widget.from));
 
     return SettingPageShell(
       title: t.plugin.pluginSettingsTitle(name: widget.pluginDisplayName),
@@ -488,6 +458,12 @@ class _PluginSettingsPageViewState
         onOpenDetailPage: _openDetailPage,
         onCommitField: _commitField,
         onRunAction: (action) => _runAction(context, action),
+        onRetryLoad: () => unawaited(
+          ref.read(pluginSettingsProvider(widget.from).notifier).load(),
+        ),
+        onRetryLoadUserInfo: () => unawaited(
+          ref.read(pluginSettingsProvider(widget.from).notifier).loadUserInfo(),
+        ),
       ),
     );
   }
@@ -497,7 +473,7 @@ class _PluginSettingsPageViewState
     if (!mounted) {
       return;
     }
-    await context.read<PluginSettingsCubit>().load(widget.from);
+    await ref.read(pluginSettingsProvider(widget.from).notifier).load();
   }
 
   Future<void> _openDetailPage() async {
@@ -791,7 +767,9 @@ class _PluginSettingsPageViewState
     if (!mounted) return;
 
     if (key.isNotEmpty) {
-      context.read<PluginSettingsCubit>().saveFieldValue(key, value);
+      ref
+          .read(pluginSettingsProvider(widget.from).notifier)
+          .saveFieldValue(key, value);
     }
     if (showToast) {
       // showSuccessToast('已保存');

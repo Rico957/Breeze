@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart'
     show eInkInstantRoutes;
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_state.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/method/shelf_load_isolate.dart';
 import 'package:zephyr/page/bookshelf/widgets/create_folder_dialog.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_item.dart';

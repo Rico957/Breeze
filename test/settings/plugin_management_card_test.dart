@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zephyr/page/plugin_settings/cubit/plugin_settings_cubit.dart';
+import 'package:zephyr/page/plugin_settings/provider/plugin_settings_provider.dart';
 import 'package:zephyr/page/plugin_settings/widgets/plugin_settings_content.dart';
 import 'package:zephyr/ui/ui.dart';
 

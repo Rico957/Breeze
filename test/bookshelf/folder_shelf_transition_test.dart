@@ -1,4 +1,3 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,9 +5,8 @@ import 'package:zephyr/config/global/global_setting.dart'
     show eInkInstantRoutes;
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_bloc.dart';
-import 'package:zephyr/page/bookshelf/cubit/bookshelf_search_cubit.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/service/comic_folder_service.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_item.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_page.dart';
@@ -31,31 +29,22 @@ void main() {
     resetGlobalSettingForTest();
 
     await tester.pumpWidget(
-      ProviderScope(
-        child: MultiBlocProvider(
-          providers: [
-            BlocProvider<BookshelfSearchCubit>(
-              create: (_) => BookshelfSearchCubit(),
-            ),
-          ],
-          child: const MaterialApp(
-            home: Scaffold(
-              body: FolderShelfPage(
-                mode: ShelfPageMode.favorite,
-                isActive: true,
-              ),
-            ),
+      const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: FolderShelfPage(mode: ShelfPageMode.favorite, isActive: true),
           ),
         ),
       ),
     );
   }
 
-  FolderShelfBloc shelfBlocOf(WidgetTester tester) {
-    final finder = find.byWidgetPredicate(
-      (widget) => widget is BlocConsumer<FolderShelfBloc, FolderShelfState>,
+  FolderShelfState shelfStateOf(WidgetTester tester) {
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(FolderShelfPage)),
+      listen: false,
     );
-    return BlocProvider.of<FolderShelfBloc>(tester.element(finder));
+    return container.read(folderShelfProvider(ShelfPageMode.favorite));
   }
 
   Finder itemText(String text) => find.descendant(
@@ -83,7 +72,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
       await tester.pump();
-      final state = shelfBlocOf(tester).state;
+      final state = shelfStateOf(tester);
       if (!state.isLoading && state.currentPath == expectedPath) return;
     }
     throw StateError('等待路径 "$expectedPath" 加载完成超时');

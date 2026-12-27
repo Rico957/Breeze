@@ -4,10 +4,8 @@ import 'package:zephyr/widgets/comic_cover_transition.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/network/http/plugin/qjs_download_runtime.dart';
@@ -479,140 +477,131 @@ class _PendingInfo extends StatelessWidget {
   }
 }
 
-class _ContinueReadingBanner extends StatefulWidget {
+class _ContinueReadingBanner extends ConsumerStatefulWidget {
   const _ContinueReadingBanner({required this.onContinueRead});
 
   final VoidCallback? onContinueRead;
 
   @override
-  State<_ContinueReadingBanner> createState() => _ContinueReadingBannerState();
+  ConsumerState<_ContinueReadingBanner> createState() =>
+      _ContinueReadingBannerState();
 }
 
-class _ContinueReadingBannerState extends State<_ContinueReadingBanner> {
+class _ContinueReadingBannerState
+    extends ConsumerState<_ContinueReadingBanner> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return BlocSelector<StringSelectCubit, String, String>(
-      selector: (state) => state,
-      builder: (context, stringSelectDate) {
-        if (stringSelectDate.isEmpty) {
-          return const SizedBox.shrink();
-        }
-        final c = context.calm;
-        final m = context.calmMetrics;
-        final clickable = widget.onContinueRead != null;
-        final hovering = _hovered && clickable;
-        return Padding(
-          padding: const EdgeInsets.only(top: 14),
-          child: MouseRegion(
-            cursor: clickable
-                ? SystemMouseCursors.click
-                : SystemMouseCursors.basic,
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onContinueRead,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOut,
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: hovering
-                      ? c.accent.withValues(alpha: 0.16)
-                      : c.accentSoft,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: hovering
-                        ? c.accentBorder
-                        : c.accent.withValues(alpha: 0.14),
+    final stringSelectDate = ref.watch(comicHistorySummaryProvider);
+    if (stringSelectDate.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final c = context.calm;
+    final m = context.calmMetrics;
+    final clickable = widget.onContinueRead != null;
+    final hovering = _hovered && clickable;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: MouseRegion(
+        cursor: clickable ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onContinueRead,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOut,
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: hovering ? c.accent.withValues(alpha: 0.16) : c.accentSoft,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: hovering
+                    ? c.accentBorder
+                    : c.accent.withValues(alpha: 0.14),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: m.isMobile ? 36 : 32,
+                  height: m.isMobile ? 36 : 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: c.surface.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.history_rounded,
+                    size: m.isMobile ? 20 : 17,
+                    color: c.accent,
                   ),
                 ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: m.isMobile ? 36 : 32,
-                      height: m.isMobile ? 36 : 32,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: c.surface.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        Icons.history_rounded,
-                        size: m.isMobile ? 20 : 17,
-                        color: c.accent,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            t.comicInfo.readHistory,
-                            textHeightBehavior: kCalmTextHeightBehavior,
-                            strutStyle: calmStrut(m.micro),
-                            style: TextStyle(
-                              fontSize: m.micro,
-                              fontWeight: FontWeight.w600,
-                              color: c.accent,
-                              height: 1.2,
-                              leadingDistribution: TextLeadingDistribution.even,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            stringSelectDate,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textHeightBehavior: kCalmTextHeightBehavior,
-                            strutStyle: calmStrut(m.bodyCompact),
-                            style: TextStyle(
-                              fontSize: m.bodyCompact,
-                              fontWeight: FontWeight.w600,
-                              color: c.text,
-                              height: 1.2,
-                              leadingDistribution: TextLeadingDistribution.even,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (clickable) ...[
-                      const SizedBox(width: 8),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Text(
-                        t.comicInfo.continueRead,
+                        t.comicInfo.readHistory,
                         textHeightBehavior: kCalmTextHeightBehavior,
-                        strutStyle: calmStrut(m.label),
+                        strutStyle: calmStrut(m.micro),
                         style: TextStyle(
-                          fontSize: m.label,
+                          fontSize: m.micro,
                           fontWeight: FontWeight.w600,
                           color: c.accent,
                           height: 1.2,
                           leadingDistribution: TextLeadingDistribution.even,
                         ),
                       ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.play_arrow_rounded,
-                        size: m.isMobile ? 20 : 18,
-                        color: c.accent,
+                      const SizedBox(height: 2),
+                      Text(
+                        stringSelectDate,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textHeightBehavior: kCalmTextHeightBehavior,
+                        strutStyle: calmStrut(m.bodyCompact),
+                        style: TextStyle(
+                          fontSize: m.bodyCompact,
+                          fontWeight: FontWeight.w600,
+                          color: c.text,
+                          height: 1.2,
+                          leadingDistribution: TextLeadingDistribution.even,
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
+                if (clickable) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    t.comicInfo.continueRead,
+                    textHeightBehavior: kCalmTextHeightBehavior,
+                    strutStyle: calmStrut(m.label),
+                    style: TextStyle(
+                      fontSize: m.label,
+                      fontWeight: FontWeight.w600,
+                      color: c.accent,
+                      height: 1.2,
+                      leadingDistribution: TextLeadingDistribution.even,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.play_arrow_rounded,
+                    size: m.isMobile ? 20 : 18,
+                    color: c.accent,
+                  ),
+                ],
+              ],
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

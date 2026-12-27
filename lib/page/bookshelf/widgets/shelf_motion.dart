@@ -205,26 +205,26 @@ class _ShelfMotion extends ChangeNotifier {
     }
   }
 
-  /// 不传事件时只为已提交的列表变化补位，不再写库或刷新。
-  Future<void> run([FolderShelfEvent? event]) async {
+  /// 不传动作时只为已提交的列表变化补位，不再写库或刷新。
+  Future<void> run({
+    Future<void> Function()? action,
+    String? createFolderName,
+    Set<String>? dissolvePaths,
+    Set<String>? sourceFolderPaths,
+    Set<String>? sourceComicKeys,
+    Set<String>? targetPaths,
+  }) async {
     if (busy || !page.mounted) return;
-    final bloc = page.context.read<FolderShelfBloc>();
-    final state = bloc.state;
-    final move = event is FolderShelfMoveSelected ? event : null;
-    final dissolve = event is FolderShelfDissolveFolders ? event : null;
-    final create = event is FolderShelfCreateFolder;
-    final name = event is FolderShelfCreateFolder
-        ? event.name
-        : move?.createFolderName;
+    final state = page.ref.read(folderShelfProvider(page.mode));
+    final name = createFolderName;
+    final isDissolve = dissolvePaths != null;
     final folders =
-        dissolve?.paths ?? move?.sourceFolderPaths ?? state.selectedFolderPaths;
-    final comics = move?.sourceComicKeys ?? state.selectedComicKeys;
-    final targets = event is FolderShelfCopySelected
-        ? event.targetPaths
-        : move?.targetPaths;
+        dissolvePaths ?? sourceFolderPaths ?? state.selectedFolderPaths;
+    final comics = sourceComicKeys ?? state.selectedComicKeys;
+    final targets = targetPaths;
     final view = ComicCoverFlight.bounds(page._viewport.currentContext);
     final animate = !MediaQuery.disableAnimationsOf(page.context);
-    if (event == null && (!animate || view == null)) return;
+    if (action == null && (!animate || view == null)) return;
     busy = true;
     notifyListeners();
     try {
@@ -254,11 +254,11 @@ class _ShelfMotion extends ChangeNotifier {
           if (snapshot != null && snapshot.image != null) {
             images[snapshot.picture] = snapshot.image!;
           }
-          if (event == null ||
+          if (action == null ||
               !(id.folder ? folders : comics).contains(id.key)) {
             continue;
           }
-          if (dissolve != null) {
+          if (isDissolve) {
             if (id.folder) expand ??= card.topLeft;
             continue;
           }
@@ -298,22 +298,11 @@ class _ShelfMotion extends ChangeNotifier {
         }
       }
 
-      if (event != null) {
-        // 先订阅再派发。让数据库提交和目标目录布局完成后再启动飞行。
-        var loading = false;
-        final completed = bloc.stream.firstWhere((next) {
-          loading |= next.isLoading;
-          if (next.error != null || next.currentPath != state.currentPath) {
-            return true;
-          }
-          if (dissolve != null) return loading && !next.isLoading;
-          if (create) return next.folders.any((folder) => folder.name == name);
-          return !next.selectionMode;
-        }, orElse: () => state);
-        bloc.add(event);
-        final next = await completed;
-        if (!page.mounted ||
-            !animate ||
+      if (action != null) {
+        await action();
+        if (!page.mounted) return;
+        final next = page.ref.read(folderShelfProvider(page.mode));
+        if (!animate ||
             next.error != null ||
             next.currentPath != state.currentPath) {
           return;

@@ -2,14 +2,13 @@ import 'dart:async';
 
 import 'package:zephyr/widgets/comic_cover_transition.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:zephyr/main.dart';
+import 'package:zephyr/provider/picture_provider.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
 
-import 'package:zephyr/widgets/picture_bloc/bloc/picture_bloc.dart';
-import 'package:zephyr/widgets/picture_bloc/models/picture_info.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/widgets/comic_simplify_entry/comic_simplify_entry.dart';
 import 'package:zephyr/util/io/local_image.dart';
@@ -29,7 +28,7 @@ class CoverThumbnailScope extends InheritedWidget {
   bool updateShouldNotify(CoverThumbnailScope oldWidget) => false;
 }
 
-class CoverWidget extends StatefulWidget {
+class CoverWidget extends ConsumerStatefulWidget {
   final String? title;
   final Widget? foreground;
   final String fileServer;
@@ -162,12 +161,11 @@ class CoverWidget extends StatefulWidget {
   }
 
   @override
-  State<CoverWidget> createState() => _CoverWidgetState();
+  ConsumerState<CoverWidget> createState() => _CoverWidgetState();
 }
 
-class _CoverWidgetState extends State<CoverWidget> {
+class _CoverWidgetState extends ConsumerState<CoverWidget> {
   late PictureInfo _pictureInfo;
-  late PictureBloc _bloc;
   ImageProvider? _imageProvider;
   ImageProvider? _placeholder;
   String? _imageProviderPath;
@@ -236,10 +234,6 @@ class _CoverWidgetState extends State<CoverWidget> {
     _placeholder = context
         .getInheritedWidgetOfExactType<CoverThumbnailScope>()
         ?.images[_pictureInfo];
-    // Bloc 由 State 持有：build 里只引用，不创建。
-    // 以前写在 BlocProvider.create 闭包里，每次 build 都会 new 一个 Bloc
-    // 并 add 一次 GetPicture（实例被丢弃但 IO 已发出），纯浪费。
-    _bloc = PictureBloc()..add(GetPicture(_pictureInfo));
   }
 
   @override
@@ -251,8 +245,6 @@ class _CoverWidgetState extends State<CoverWidget> {
         oldWidget.pictureType != widget.pictureType ||
         oldWidget.from != widget.from) {
       _resolveThumbnail(null);
-      // 切换图源时不要把旧 Bloc 最后一帧的成功状态当成新图。
-      _bloc.close();
       _imageProvider = null;
       _imageProviderPath = null;
       _flight = null;
@@ -267,7 +259,6 @@ class _CoverWidgetState extends State<CoverWidget> {
   @override
   void dispose() {
     _resolveThumbnail(null);
-    _bloc.close();
     super.dispose();
   }
 
@@ -326,88 +317,81 @@ class _CoverWidgetState extends State<CoverWidget> {
       ),
     );
 
-    final image = BlocProvider.value(
-      value: _bloc,
-      child: BlocBuilder<PictureBloc, PictureLoadState>(
-        // 只在图片路径/状态变化时重建，避免无关 rebuild 重新 resolve。
-        buildWhen: (prev, curr) =>
-            prev.status != curr.status ||
-            prev.imagePath != curr.imagePath ||
-            prev.result != curr.result,
-        builder: (context, state) {
-          switch (state.status) {
-            case PictureLoadStatus.initial:
-              if (_placeholder != null) return buildImage(_placeholder!);
-              // 占位保持静态（不用骨架动画/转圈）：墨水屏模式下反复重绘
-              // 会留下残影，静态微图标在所有平台都不会持续驱动刷新。
-              return ClipRRect(
+    final pictureState = ref.watch(
+      cachedPictureProvider(pictureInfo: _pictureInfo),
+    );
+    final image = pictureState.when(
+      loading: () {
+        if (_placeholder != null) return buildImage(_placeholder!);
+        // 占位保持静态（不用骨架动画/转圈）：墨水屏模式下反复重绘
+        // 会留下残影，静态微图标在所有平台都不会持续驱动刷新。
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: const ComicCoverPreview(),
+        );
+      },
+      data: (imagePath) {
+        // image 对象缓存：选中切换等无关 rebuild 不 new provider，
+        // 同一图源调整尺寸时由 gaplessPlayback 保留上一帧。
+        // 只按目标框等比缩放，保持原图宽高比；再由 BoxFit.cover
+        // 裁切。exact 会把封面强行拉成目标框比例（挤压变形）。
+        if (_imageProvider == null || _imageProviderPath != imagePath) {
+          _imageProviderPath = imagePath;
+          _imageProvider = ResizeImage(
+            localImageProvider(imagePath) ??
+                const AssetImage(kLocalImageFallbackAsset),
+            width: decodeWidth < 1 ? 1 : decodeWidth,
+            height: decodeHeight < 1 ? 1 : decodeHeight,
+            policy: ResizeImagePolicy.fit,
+          );
+        }
+        _placeholder = null;
+        _resolveThumbnail(_imageProvider);
+        return buildImage(_imageProvider!);
+      },
+      error: (error, _) {
+        if (isPictureNotFoundError(error)) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: Image.asset(
+              'asset/image/error_image/404.png',
+              fit: BoxFit.cover,
+            ),
+          );
+        }
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () => ref.invalidate(
+              cachedPictureProvider(pictureInfo: _pictureInfo),
+            ),
+            child: Container(
+              width: width,
+              height: height,
+              decoration: BoxDecoration(
+                color: c.surface2,
                 borderRadius: BorderRadius.circular(radius),
-                child: const ComicCoverPreview(),
-              );
-            case PictureLoadStatus.success:
-              // image 对象缓存：选中切换等无关 rebuild 不 new provider，
-              // 同一图源调整尺寸时由 gaplessPlayback 保留上一帧。
-              // 只按目标框等比缩放，保持原图宽高比；再由 BoxFit.cover
-              // 裁切。exact 会把封面强行拉成目标框比例（挤压变形）。
-              if (_imageProvider == null ||
-                  _imageProviderPath != state.imagePath) {
-                _imageProviderPath = state.imagePath;
-                _imageProvider = ResizeImage(
-                  localImageProvider(state.imagePath) ??
-                      const AssetImage(kLocalImageFallbackAsset),
-                  width: decodeWidth < 1 ? 1 : decodeWidth,
-                  height: decodeHeight < 1 ? 1 : decodeHeight,
-                  policy: ResizeImagePolicy.fit,
-                );
-              }
-              _placeholder = null;
-              _resolveThumbnail(_imageProvider);
-              return buildImage(_imageProvider!);
-            case PictureLoadStatus.failure:
-              if (state.result.toString().contains('404')) {
-                return ClipRRect(
-                  borderRadius: BorderRadius.circular(radius),
-                  child: Image.asset(
-                    'asset/image/error_image/404.png',
-                    fit: BoxFit.cover,
-                  ),
-                );
-              }
-              return MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: () {
-                    context.read<PictureBloc>().add(GetPicture(_pictureInfo));
-                  },
-                  child: Container(
-                    width: width,
-                    height: height,
-                    decoration: BoxDecoration(
-                      color: c.surface2,
-                      borderRadius: BorderRadius.circular(radius),
-                    ),
-                    alignment: Alignment.center,
-                    child: Container(
-                      width: m.isMobile ? 34 : 30,
-                      height: m.isMobile ? 34 : 30,
-                      decoration: BoxDecoration(
-                        color: c.surface,
-                        shape: BoxShape.circle,
-                        boxShadow: c.shadowSm,
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.refresh_rounded,
-                        size: m.isMobile ? 18 : 16,
-                        color: c.text2,
-                      ),
-                    ),
-                  ),
+              ),
+              alignment: Alignment.center,
+              child: Container(
+                width: m.isMobile ? 34 : 30,
+                height: m.isMobile ? 34 : 30,
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  shape: BoxShape.circle,
+                  boxShadow: c.shadowSm,
                 ),
-              );
-          }
-        },
-      ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.refresh_rounded,
+                  size: m.isMobile ? 18 : 16,
+                  color: c.text2,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
 
     Widget card = image;

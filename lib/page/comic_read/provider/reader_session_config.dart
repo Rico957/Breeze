@@ -1,5 +1,4 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/page/comic_info/method/get_plugin_detail.dart';
 import 'package:zephyr/page/comic_read/domain/reader_chapter_catalog.dart';
 import 'package:zephyr/page/comic_read/type/chapter_extern.dart';
@@ -24,7 +23,7 @@ class ReaderSessionConfig {
     required this.from,
     required this.type,
     required this.comicInfo,
-    this.stringSelectCubit,
+    this.onHistorySummaryChanged,
     this.initialViewportWidth = 400.0,
   });
 
@@ -39,7 +38,7 @@ class ReaderSessionConfig {
   final String from;
   final ComicEntryType type;
   final dynamic comicInfo;
-  final StringSelectCubit? stringSelectCubit;
+  final void Function(String)? onHistorySummaryChanged;
   final double initialViewportWidth;
 
   bool get isDownloadEntry =>

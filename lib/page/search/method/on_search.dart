@@ -1,13 +1,12 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:zephyr/provider/plugin_registry_provider.dart';
-import 'package:zephyr/page/search/cubit/search_cubit.dart';
-import 'package:zephyr/page/search_result/bloc/search_bloc.dart';
 import 'package:zephyr/config/router/router.gr.dart';
-import 'package:zephyr/plugin/plugin_registry_service.dart';
+import 'package:zephyr/page/search/provider/search_query_provider.dart';
+import 'package:zephyr/page/search_result/provider/search_result_provider.dart';
 import 'package:zephyr/plugin/local_comic_plugin.dart';
+import 'package:zephyr/plugin/plugin_registry_service.dart';
+import 'package:zephyr/provider/plugin_registry_provider.dart';
 
 void onSearch(
   BuildContext context,
@@ -17,22 +16,23 @@ void onSearch(
   bool aggregateMode = true,
   Map<String, bool>? aggregateSources,
 }) async {
-  final searchCubit = context.read<SearchCubit>();
+  final sessionId = ref.read(currentSearchSessionIdProvider);
+  final queryProvider = searchQueryProvider(sessionId);
+  final current = ref.read(queryProvider);
   final nextExtern = pluginExtern == null
-      ? Map<String, dynamic>.from(searchCubit.state.pluginExtern)
+      ? Map<String, dynamic>.from(current.pluginExtern)
       : Map<String, dynamic>.from(pluginExtern);
   final nextAggregateSources = aggregateSources == null
-      ? Map<String, bool>.from(searchCubit.state.aggregateSources)
+      ? Map<String, bool>.from(current.aggregateSources)
       : Map<String, bool>.from(aggregateSources);
-  searchCubit.update(
-    searchCubit.state.copyWith(
-      searchKeyword: keyword,
-      pluginExtern: nextExtern,
-      aggregateSources: nextAggregateSources,
-    ),
+  final nextState = current.copyWith(
+    searchKeyword: keyword,
+    pluginExtern: nextExtern,
+    aggregateSources: nextAggregateSources,
   );
+  ref.read(queryProvider.notifier).update(nextState);
 
-  final event = SearchEvent().copyWith(searchStates: searchCubit.state);
+  final event = const SearchEvent().copyWith(searchStates: nextState);
 
   if (aggregateMode) {
     final registry = ref.read(pluginRegistryProvider);
@@ -53,7 +53,7 @@ void onSearch(
     context.pushRoute(
       SearchAggregateResultRoute(
         searchEvent: event,
-        searchCubit: searchCubit,
+        searchSessionId: sessionId,
         selectedSources: selected,
       ),
     );
@@ -61,6 +61,6 @@ void onSearch(
   }
 
   context.pushRoute(
-    SearchResultRoute(searchEvent: event, searchCubit: searchCubit),
+    SearchResultRoute(searchEvent: event, searchSessionId: sessionId),
   );
 }

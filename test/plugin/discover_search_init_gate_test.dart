@@ -1,9 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/discover/cubit/discover_cubit.dart';
+import 'package:zephyr/page/discover/provider/discover_provider.dart';
 import 'package:zephyr/plugin/plugin_registry_service.dart';
 
 import '../test_helper.dart';
@@ -47,14 +48,15 @@ void main() {
   });
 
   test('发现页搜索源不依赖 init 成功', () async {
-    final discover = DiscoverCubit();
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final sub = container.listen(discoverProvider, (_, _) {});
+    addTearDown(sub.close);
 
-    try {
-      expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
-      expect(discover.currentFrom, _uuid);
-      expect(discover.state.infos[_uuid]?['name'], 'Discover No Init Plugin');
-    } finally {
-      await discover.close();
-    }
+    final state = container.read(discoverProvider);
+    final currentFrom = container.read(discoverProvider.notifier).currentFrom;
+    expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
+    expect(currentFrom, _uuid);
+    expect(state.infos[_uuid]?['name'], 'Discover No Init Plugin');
   });
 }

@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_reorderable_grid_view/widgets/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_picker_android/image_picker_android.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart'
@@ -16,9 +16,9 @@ import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/network/http/picture/picture.dart';
 import 'package:zephyr/page/bookshelf/method/local_comic_picker.dart';
 import 'package:zephyr/page/bookshelf/method/local_comic_scanner.dart';
-import 'package:zephyr/page/comic_edit/cubit/comic_edit_cubit.dart';
 import 'package:zephyr/page/comic_edit/method/comic_edit_debug.dart';
 import 'package:zephyr/page/comic_edit/method/comic_edit_document.dart';
+import 'package:zephyr/page/comic_edit/provider/comic_edit_provider.dart';
 import 'package:zephyr/service/download/download_asset_store.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/ui/ui.dart';
@@ -33,61 +33,59 @@ const double _kCompactMaxWidth = 840;
 const double _kWideMaxWidth = 1180;
 
 @RoutePage()
-class ComicEditPage extends StatelessWidget {
+class ComicEditPage extends ConsumerWidget {
   const ComicEditPage({super.key, required this.from, required this.comicId});
 
   final String from;
   final String comicId;
 
   @override
-  Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) => ComicEditCubit(from: from, comicId: comicId)..load(),
-      child: const _ComicEditView(),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = comicEditProvider(from: from, comicId: comicId);
+    ref.listen<String>(provider.select((s) => s.error), (previous, next) {
+      if (next.isNotEmpty && previous != next) {
+        showErrorToast(next);
+      }
+    });
+    final shell = ref.watch(
+      provider.select(
+        (s) => (
+          loading: s.loading,
+          busy: s.busy,
+          locked: s.locked,
+          hasDocument: s.document != null,
+        ),
+      ),
     );
-  }
-}
+    final notifier = ref.read(provider.notifier);
 
-class _ComicEditView extends StatelessWidget {
-  const _ComicEditView();
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocListener<ComicEditCubit, ComicEditState>(
-      listenWhen: (previous, next) =>
-          next.error.isNotEmpty && previous.error != next.error,
-      listener: (context, state) => showErrorToast(state.error),
-      child: BlocBuilder<ComicEditCubit, ComicEditState>(
-        builder: (context, state) {
-          final cubit = context.read<ComicEditCubit>();
-          return CalmPageScaffold(
-            title: t.comicEdit.title,
-            maxContentWidth: null,
-            actions: [
-              CalmIconButton(
-                icon: Icons.refresh_rounded,
-                tooltip: t.common.reload,
-                onPressed: state.busy || state.loading ? null : cubit.load,
-              ),
-            ],
-            body: AbsorbPointer(
-              absorbing: state.busy || state.loading,
-              child: _buildBody(state),
-            ),
-          );
-        },
+    return CalmPageScaffold(
+      title: t.comicEdit.title,
+      maxContentWidth: null,
+      actions: [
+        CalmIconButton(
+          icon: Icons.refresh_rounded,
+          tooltip: t.common.reload,
+          onPressed: shell.busy || shell.loading ? null : notifier.load,
+        ),
+      ],
+      body: AbsorbPointer(
+        absorbing: shell.busy || shell.loading,
+        child: _buildBody(shell),
       ),
     );
   }
 
-  Widget _buildBody(ComicEditState state) {
-    if (state.loading && state.document == null) {
+  Widget _buildBody(
+    ({bool loading, bool busy, bool locked, bool hasDocument}) shell,
+  ) {
+    if (shell.loading && !shell.hasDocument) {
       return const Center(child: CalmLoading(size: 22));
     }
-    if (state.locked) {
+    if (shell.locked) {
       return const _LockedView();
     }
-    if (state.document == null) {
+    if (!shell.hasDocument) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
@@ -104,14 +102,14 @@ class _ComicEditView extends StatelessWidget {
 
     return Column(
       children: [
-        if (state.busy || state.loading) const CalmProgressBar(height: 2),
+        if (shell.busy || shell.loading) const CalmProgressBar(height: 2),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= _kWideBreakpoint;
               final layout = wide
-                  ? _WideEditLayout(state: state)
-                  : _CompactEditLayout(state: state);
+                  ? _WideEditLayout(from: from, comicId: comicId)
+                  : _CompactEditLayout(from: from, comicId: comicId);
               return Align(
                 alignment: Alignment.topCenter,
                 child: ConstrainedBox(
@@ -156,13 +154,16 @@ class _LockedView extends StatelessWidget {
 }
 
 /// 窄屏：胶囊分段切换「基本信息 / 章节 / 图片」。
-class _CompactEditLayout extends StatelessWidget {
-  const _CompactEditLayout({required this.state});
+class _CompactEditLayout extends ConsumerWidget {
+  const _CompactEditLayout({required this.from, required this.comicId});
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = comicEditProvider(from: from, comicId: comicId);
+    final notifier = ref.read(provider.notifier);
     final instant =
         eInkInstantRoutes || MediaQuery.disableAnimationsOf(context);
     return DefaultTabController(
@@ -202,30 +203,46 @@ class _CompactEditLayout extends StatelessWidget {
                 // 图片网格的横向拖动由排序手柄独占。
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  _BasicInfoTab(state: state),
+                  _BasicInfoTab(from: from, comicId: comicId),
                   _ChaptersSection(
-                    state: state,
+                    from: from,
+                    comicId: comicId,
                     onOpenImages: () =>
                         DefaultTabController.of(context).animateTo(2),
                   ),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (state.selectedChapter case final chapter?)
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                            child: _ChapterSelector(
-                              chapters: state.chapters,
-                              chapter: chapter,
-                              onChanged: context
-                                  .read<ComicEditCubit>()
-                                  .selectChapter,
+                      Consumer(
+                        builder: (context, selectorRef, _) {
+                          final data = selectorRef.watch(
+                            provider.select(
+                              (s) => (
+                                chapters: s.chapters,
+                                selectedChapter: s.selectedChapter,
+                              ),
                             ),
-                          ),
-                        ),
-                      Expanded(child: _ImageGridPane(state: state)),
+                          );
+                          final chapter = data.selectedChapter;
+                          if (chapter == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                              child: _ChapterSelector(
+                                chapters: data.chapters,
+                                chapter: chapter,
+                                onChanged: notifier.selectChapter,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      Expanded(
+                        child: _ImageGridPane(from: from, comicId: comicId),
+                      ),
                     ],
                   ),
                 ],
@@ -240,9 +257,10 @@ class _CompactEditLayout extends StatelessWidget {
 
 /// 宽屏：左侧章节栏 + 右侧封面/信息与图片宫格分栏。
 class _WideEditLayout extends StatelessWidget {
-  const _WideEditLayout({required this.state});
+  const _WideEditLayout({required this.from, required this.comicId});
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
 
   @override
   Widget build(BuildContext context) {
@@ -250,7 +268,10 @@ class _WideEditLayout extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(width: 340, child: _ChapterListPane(state: state)),
+        SizedBox(
+          width: 340,
+          child: _ChapterListPane(from: from, comicId: comicId),
+        ),
         VerticalDivider(width: 1, color: c.border),
         Expanded(
           child: Column(
@@ -259,12 +280,16 @@ class _WideEditLayout extends StatelessWidget {
                 constraints: const BoxConstraints(maxHeight: 300),
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                  child: _BasicInfoSection(state: state),
+                  child: _BasicInfoSection(from: from, comicId: comicId),
                 ).withWindowsWheel(),
               ),
               const CalmDivider(),
               Expanded(
-                child: _ImageGridPane(state: state, showChapterTitle: true),
+                child: _ImageGridPane(
+                  from: from,
+                  comicId: comicId,
+                  showChapterTitle: true,
+                ),
               ),
             ],
           ),
@@ -275,32 +300,45 @@ class _WideEditLayout extends StatelessWidget {
 }
 
 class _BasicInfoTab extends StatelessWidget {
-  const _BasicInfoTab({required this.state});
+  const _BasicInfoTab({required this.from, required this.comicId});
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [_BasicInfoSection(state: state)],
+      children: [_BasicInfoSection(from: from, comicId: comicId)],
     ).withWindowsWheel();
   }
 }
 
 /// 封面预览 + 标题展示/弹窗修改 + 更换封面动作（桌面与手机共用一套）。
-class _BasicInfoSection extends StatelessWidget {
-  const _BasicInfoSection({required this.state});
+class _BasicInfoSection extends ConsumerWidget {
+  const _BasicInfoSection({required this.from, required this.comicId});
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
     final m = context.calmMetrics;
-    final cubit = context.read<ComicEditCubit>();
-    final coverPath = state.cover['path']?.toString().trim() ?? '';
-    final title = state.title.trim();
+    final provider = comicEditProvider(from: from, comicId: comicId);
+    final info = ref.watch(
+      provider.select(
+        (s) => (
+          title: s.title,
+          cover: s.cover,
+          imageRevision: s.imageRevision,
+          busy: s.busy,
+        ),
+      ),
+    );
+    final notifier = ref.read(provider.notifier);
+    final coverPath = info.cover['path']?.toString().trim() ?? '';
+    final title = info.title.trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -312,10 +350,10 @@ class _BasicInfoSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _CoverPreview(
-                from: cubit.from,
-                comicId: cubit.comicId,
+                from: from,
+                comicId: comicId,
                 path: coverPath,
-                imageRevision: state.imageRevision,
+                imageRevision: info.imageRevision,
                 width: 104,
                 height: 143,
               ),
@@ -344,9 +382,9 @@ class _BasicInfoSection extends StatelessWidget {
                           icon: Icons.edit_outlined,
                           variant: CalmButtonVariant.secondary,
                           size: CalmButtonSize.sm,
-                          onPressed: state.busy
+                          onPressed: info.busy
                               ? null
-                              : () => _editTitle(context, cubit, title),
+                              : () => _editTitle(context, notifier, title),
                         ),
                       ],
                     ),
@@ -360,19 +398,24 @@ class _BasicInfoSection extends StatelessWidget {
                           icon: Icons.image_outlined,
                           variant: CalmButtonVariant.secondary,
                           size: CalmButtonSize.sm,
-                          onPressed: state.busy
+                          onPressed: info.busy
                               ? null
-                              : () => _pickCover(cubit),
+                              : () => _pickCover(notifier),
                         ),
                         CalmButton(
                           label: t.comicEdit.chooseFromComic,
                           icon: Icons.collections_outlined,
                           variant: CalmButtonVariant.secondary,
                           size: CalmButtonSize.sm,
-                          onPressed: state.busy
+                          onPressed: info.busy
                               ? null
-                              : () =>
-                                    _pickCoverFromComic(context, cubit, state),
+                              : () => _pickCoverFromComic(
+                                  context,
+                                  notifier,
+                                  ref.read(provider),
+                                  from: from,
+                                  comicId: comicId,
+                                ),
                         ),
                       ],
                     ),
@@ -491,9 +534,14 @@ class _CoverPreviewState extends State<_CoverPreview> {
 }
 
 class _ChaptersSection extends StatelessWidget {
-  const _ChaptersSection({required this.state, this.onOpenImages});
+  const _ChaptersSection({
+    required this.from,
+    required this.comicId,
+    this.onOpenImages,
+  });
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
   final VoidCallback? onOpenImages;
 
   @override
@@ -503,11 +551,19 @@ class _ChaptersSection extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: _ChaptersToolbar(state: state, onOpenImages: onOpenImages),
+          child: _ChaptersToolbar(
+            from: from,
+            comicId: comicId,
+            onOpenImages: onOpenImages,
+          ),
         ),
         const SizedBox(height: 8),
         Expanded(
-          child: _ChaptersList(state: state, onOpenImages: onOpenImages),
+          child: _ChaptersList(
+            from: from,
+            comicId: comicId,
+            onOpenImages: onOpenImages,
+          ),
         ),
       ],
     );
@@ -515,9 +571,10 @@ class _ChaptersSection extends StatelessWidget {
 }
 
 class _ChapterListPane extends StatelessWidget {
-  const _ChapterListPane({required this.state});
+  const _ChapterListPane({required this.from, required this.comicId});
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
 
   @override
   Widget build(BuildContext context) {
@@ -526,12 +583,17 @@ class _ChapterListPane extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: _ChaptersToolbar(state: state, onOpenImages: null),
+          child: _ChaptersToolbar(
+            from: from,
+            comicId: comicId,
+            onOpenImages: null,
+          ),
         ),
         const SizedBox(height: 8),
         Expanded(
           child: _ChaptersList(
-            state: state,
+            from: from,
+            comicId: comicId,
             onOpenImages: null,
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
           ),
@@ -542,21 +604,30 @@ class _ChapterListPane extends StatelessWidget {
 }
 
 /// 章节区标题 + 导入/新增动作。
-class _ChaptersToolbar extends StatelessWidget {
-  const _ChaptersToolbar({required this.state, this.onOpenImages});
+class _ChaptersToolbar extends ConsumerWidget {
+  const _ChaptersToolbar({
+    required this.from,
+    required this.comicId,
+    this.onOpenImages,
+  });
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
   final VoidCallback? onOpenImages;
 
   @override
-  Widget build(BuildContext context) {
-    final cubit = context.read<ComicEditCubit>();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = comicEditProvider(from: from, comicId: comicId);
+    final info = ref.watch(
+      provider.select((s) => (chapterCount: s.chapters.length, busy: s.busy)),
+    );
+    final notifier = ref.read(provider.notifier);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CalmSectionHeader(
           title: t.comicEdit.chapters,
-          countText: '${state.chapters.length}',
+          countText: '${info.chapterCount}',
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -568,27 +639,33 @@ class _ChaptersToolbar extends StatelessWidget {
               icon: Icons.playlist_add,
               variant: CalmButtonVariant.secondary,
               size: CalmButtonSize.sm,
-              onPressed: state.busy
+              onPressed: info.busy
                   ? null
-                  : () => _importChapters(context, cubit),
+                  : () => _importChapters(context, notifier),
             ),
             CalmButton(
               label: t.comicEdit.importImages,
               icon: Icons.add_photo_alternate_outlined,
               variant: CalmButtonVariant.secondary,
               size: CalmButtonSize.sm,
-              onPressed: state.busy
+              onPressed: info.busy
                   ? null
-                  : () => _importImages(context, cubit, state),
+                  : () => _importImages(context, notifier, ref.read(provider)),
             ),
             CalmButton(
               label: t.comicEdit.addChapter,
               icon: Icons.add_rounded,
               variant: CalmButtonVariant.tonal,
               size: CalmButtonSize.sm,
-              onPressed: state.busy
+              onPressed: info.busy
                   ? null
-                  : () => _addChapter(context, cubit, onAdded: onOpenImages),
+                  : () => _addChapter(
+                      context,
+                      ref,
+                      from: from,
+                      comicId: comicId,
+                      onAdded: onOpenImages,
+                    ),
             ),
           ],
         ),
@@ -597,21 +674,29 @@ class _ChaptersToolbar extends StatelessWidget {
   }
 }
 
-class _ChaptersList extends StatelessWidget {
+class _ChaptersList extends ConsumerWidget {
   const _ChaptersList({
-    required this.state,
+    required this.from,
+    required this.comicId,
     this.onOpenImages,
     this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 24),
   });
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
   final VoidCallback? onOpenImages;
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) {
-    final cubit = context.read<ComicEditCubit>();
-    final chapters = state.chapters;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = comicEditProvider(from: from, comicId: comicId);
+    final data = ref.watch(
+      provider.select(
+        (s) => (chapters: s.chapters, selectedChapterId: s.selectedChapterId),
+      ),
+    );
+    final notifier = ref.read(provider.notifier);
+    final chapters = data.chapters;
     if (chapters.isEmpty) {
       return Padding(
         padding: padding,
@@ -632,7 +717,7 @@ class _ChaptersList extends StatelessWidget {
       proxyDecorator: (child, _, _) =>
           Material(type: MaterialType.transparency, child: child),
       onReorderItem: (oldIndex, newIndex) =>
-          cubit.reorderChapters(oldIndex, newIndex),
+          notifier.reorderChapters(oldIndex, newIndex),
       itemBuilder: (context, index) {
         final chapter = chapters[index];
         final id = comicEditChapterId(chapter);
@@ -640,13 +725,13 @@ class _ChaptersList extends StatelessWidget {
           key: ValueKey(id),
           chapter: chapter,
           index: index,
-          selected: id == state.selectedChapterId,
+          selected: id == data.selectedChapterId,
           onTap: () {
-            cubit.selectChapter(id);
+            notifier.selectChapter(id);
             onOpenImages?.call();
           },
-          onRename: () => _renameChapter(context, cubit, chapter),
-          onEditVolume: () => _editChapterVolume(context, cubit, chapter),
+          onRename: () => _renameChapter(context, notifier, chapter),
+          onEditVolume: () => _editChapterVolume(context, notifier, chapter),
           onDelete: () async {
             final name = _chapterDisplayName(chapter);
             if (await _confirmDelete(
@@ -654,7 +739,7 @@ class _ChaptersList extends StatelessWidget {
               title: t.comicEdit.deleteChapter,
               message: t.comicEdit.deleteChapterConfirm(name: name),
             )) {
-              await cubit.deleteChapter(id);
+              await notifier.deleteChapter(id);
             }
           },
         );
@@ -892,48 +977,27 @@ class _ResolvedImage {
   final String localPath;
 }
 
-class _ImageGridPane extends StatefulWidget {
-  const _ImageGridPane({required this.state, this.showChapterTitle = false});
+class _ImageGridPane extends ConsumerStatefulWidget {
+  const _ImageGridPane({
+    required this.from,
+    required this.comicId,
+    this.showChapterTitle = false,
+  });
 
-  final ComicEditState state;
+  final String from;
+  final String comicId;
   final bool showChapterTitle;
 
   @override
-  State<_ImageGridPane> createState() => _ImageGridPaneState();
+  ConsumerState<_ImageGridPane> createState() => _ImageGridPaneState();
 }
 
-class _ImageGridPaneState extends State<_ImageGridPane> {
+class _ImageGridPaneState extends ConsumerState<_ImageGridPane> {
   final ScrollController _scrollController = CalmScrollController();
   String _loadedChapterId = '';
   String _loadedSignature = '';
+  Object? _loadedImageRevision;
   Future<List<_ResolvedImage>> _imagesFuture = Future.value(const []);
-
-  @override
-  void initState() {
-    super.initState();
-    _startLoad();
-  }
-
-  @override
-  void didUpdateWidget(covariant _ImageGridPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final chapter = widget.state.selectedChapter;
-    if (chapter == null) {
-      if (_loadedChapterId.isNotEmpty) {
-        _loadedChapterId = '';
-        _loadedSignature = '';
-        _imagesFuture = Future.value(const []);
-      }
-      return;
-    }
-    final chapterId = comicEditChapterId(chapter);
-    final signature = _signatureFor(chapter);
-    if (oldWidget.state.imageRevision != widget.state.imageRevision ||
-        chapterId != _loadedChapterId ||
-        signature != _loadedSignature) {
-      _startLoad();
-    }
-  }
 
   @override
   void dispose() {
@@ -941,22 +1005,35 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
     super.dispose();
   }
 
-  void _startLoad() {
-    final chapter = widget.state.selectedChapter;
+  void _ensureLoaded({
+    required Map<String, dynamic>? chapter,
+    required List<Map<String, dynamic>> images,
+    required Object imageRevision,
+  }) {
     if (chapter == null) {
-      _loadedChapterId = '';
-      _loadedSignature = '';
-      _imagesFuture = Future.value(const []);
+      if (_loadedChapterId.isNotEmpty) {
+        _loadedChapterId = '';
+        _loadedSignature = '';
+        _loadedImageRevision = imageRevision;
+        _imagesFuture = Future.value(const []);
+      }
       return;
     }
-    _loadedChapterId = comicEditChapterId(chapter);
-    _loadedSignature = _signatureFor(chapter);
-    final cubit = context.read<ComicEditCubit>();
+    final chapterId = comicEditChapterId(chapter);
+    final signature = _signatureFor(chapter);
+    if (_loadedImageRevision == imageRevision &&
+        chapterId == _loadedChapterId &&
+        signature == _loadedSignature) {
+      return;
+    }
+    _loadedChapterId = chapterId;
+    _loadedSignature = signature;
+    _loadedImageRevision = imageRevision;
     _imagesFuture = _resolveImages(
-      from: cubit.from,
-      comicId: cubit.comicId,
+      from: widget.from,
+      comicId: widget.comicId,
       chapter: chapter,
-      images: widget.state.selectedImages,
+      images: images,
     );
   }
 
@@ -1003,10 +1080,29 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
   Widget build(BuildContext context) {
     final c = context.calm;
     final m = context.calmMetrics;
-    final state = widget.state;
-    final cubit = context.read<ComicEditCubit>();
-    final chapter = state.selectedChapter;
-    if (state.chapters.isEmpty || chapter == null) {
+    final provider = comicEditProvider(
+      from: widget.from,
+      comicId: widget.comicId,
+    );
+    final pane = ref.watch(
+      provider.select(
+        (s) => (
+          chapterCount: s.chapters.length,
+          selectedChapter: s.selectedChapter,
+          selectedImages: s.selectedImages,
+          imageRevision: s.imageRevision,
+          busy: s.busy,
+        ),
+      ),
+    );
+    final notifier = ref.read(provider.notifier);
+    final chapter = pane.selectedChapter;
+    _ensureLoaded(
+      chapter: chapter,
+      images: pane.selectedImages,
+      imageRevision: pane.imageRevision,
+    );
+    if (pane.chapterCount == 0 || chapter == null) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -1022,13 +1118,12 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
     }
 
     final chapterName = _chapterDisplayName(chapter);
-    final images = state.selectedImages;
+    final images = pane.selectedImages;
     final paths = images
         .map((image) => image['path']?.toString() ?? '')
         .where((path) => path.isNotEmpty)
         .toList();
 
-    final hasSelection = state.selectedImagePaths.isNotEmpty;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1091,50 +1186,75 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
                             item.path: item,
                         };
                         return ReorderableBuilder<String>.builder(
-                          enableDraggable: !state.busy && paths.length > 1,
+                          enableDraggable: !pane.busy && paths.length > 1,
                           longPressDelay: Duration.zero,
                           itemCount: paths.length,
                           scrollController: _scrollController,
                           onReorder: (reorderedListFunction) {
                             final ordered = reorderedListFunction(paths);
-                            cubit.reorderImages(ordered);
+                            notifier.reorderImages(ordered);
                           },
                           childBuilder: (itemBuilder) {
-                            return GridView.builder(
-                              controller: _scrollController,
-                              padding: EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                hasSelection ? 76 : 12,
-                              ),
-                              itemCount: paths.length,
-                              gridDelegate:
-                                  const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 150,
-                                    mainAxisSpacing: 8,
-                                    crossAxisSpacing: 8,
-                                    childAspectRatio: 0.68,
+                            return Consumer(
+                              builder: (context, gridRef, _) {
+                                final hasSelection = gridRef.watch(
+                                  provider.select(
+                                    (s) => s.selectedImagePaths.isNotEmpty,
                                   ),
-                              itemBuilder: (context, index) {
-                                final path = paths[index];
-                                return GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => cubit.toggleImage(path),
-                                  child: itemBuilder(
-                                    _ImageTile(
-                                      key: ValueKey(path),
-                                      localPath:
-                                          resolvedByPath[path]?.localPath ?? '',
-                                      index: index,
-                                      selected: state.selectedImagePaths
-                                          .contains(path),
-                                      selectionMode: hasSelection,
-                                      showHandle: paths.length > 1,
-                                      imageRevision: state.imageRevision,
-                                    ),
-                                    index,
+                                );
+                                return GridView.builder(
+                                  controller: _scrollController,
+                                  padding: EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    16,
+                                    hasSelection ? 76 : 12,
                                   ),
+                                  itemCount: paths.length,
+                                  gridDelegate:
+                                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                                        maxCrossAxisExtent: 150,
+                                        mainAxisSpacing: 8,
+                                        crossAxisSpacing: 8,
+                                        childAspectRatio: 0.68,
+                                      ),
+                                  itemBuilder: (context, index) {
+                                    final path = paths[index];
+                                    return GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () => notifier.toggleImage(path),
+                                      child: itemBuilder(
+                                        Consumer(
+                                          key: ValueKey(path),
+                                          builder: (context, tileRef, _) {
+                                            final sel = tileRef.watch(
+                                              provider.select(
+                                                (s) => (
+                                                  selected: s.selectedImagePaths
+                                                      .contains(path),
+                                                  selectionMode: s
+                                                      .selectedImagePaths
+                                                      .isNotEmpty,
+                                                ),
+                                              ),
+                                            );
+                                            return _ImageTile(
+                                              localPath:
+                                                  resolvedByPath[path]
+                                                      ?.localPath ??
+                                                  '',
+                                              index: index,
+                                              selected: sel.selected,
+                                              selectionMode: sel.selectionMode,
+                                              showHandle: paths.length > 1,
+                                              imageRevision: pane.imageRevision,
+                                            );
+                                          },
+                                        ),
+                                        index,
+                                      ),
+                                    );
+                                  },
                                 );
                               },
                             );
@@ -1145,35 +1265,49 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
             ),
           ],
         ),
-        CalmBatchActionOverlay(
-          visible: hasSelection,
-          child: CalmBatchActionBar(
-            selectedCount: state.selectedImagePaths.length,
-            selectedLabel: t.comicEdit.selectedCount(
-              count: state.selectedImagePaths.length,
-            ),
-            onClose: cubit.clearSelection,
-            closeTooltip: t.comicEdit.clearSelection,
-            selectAllLabel: t.common.selectAll,
-            onSelectAll: cubit.selectAllImages,
-            actions: [
-              if (state.chapters.length > 1)
-                CalmIconButton(
-                  icon: Icons.drive_file_move_outline,
-                  tooltip: t.comicEdit.moveToChapter,
-                  size: m.isMobile ? 34 : 28,
-                  iconSize: m.isMobile ? 18 : 15,
-                  onPressed: () => _moveSelected(context, cubit, state),
+        Consumer(
+          builder: (context, barRef, _) {
+            final bar = barRef.watch(
+              provider.select(
+                (s) => (
+                  selectedCount: s.selectedImagePaths.length,
+                  chapterCount: s.chapters.length,
                 ),
-              CalmIconButton(
-                icon: Icons.delete_outline,
-                tooltip: t.common.delete,
-                size: m.isMobile ? 34 : 28,
-                iconSize: m.isMobile ? 18 : 15,
-                onPressed: () => _deleteSelected(context, cubit, state),
               ),
-            ],
-          ),
+            );
+            return CalmBatchActionOverlay(
+              visible: bar.selectedCount > 0,
+              child: CalmBatchActionBar(
+                selectedCount: bar.selectedCount,
+                selectedLabel: t.comicEdit.selectedCount(
+                  count: bar.selectedCount,
+                ),
+                onClose: notifier.clearSelection,
+                closeTooltip: t.comicEdit.clearSelection,
+                selectAllLabel: t.common.selectAll,
+                onSelectAll: notifier.selectAllImages,
+                actions: [
+                  if (bar.chapterCount > 1)
+                    CalmIconButton(
+                      icon: Icons.drive_file_move_outline,
+                      tooltip: t.comicEdit.moveToChapter,
+                      size: m.isMobile ? 34 : 28,
+                      iconSize: m.isMobile ? 18 : 15,
+                      onPressed: () =>
+                          _moveSelected(context, notifier, ref.read(provider)),
+                    ),
+                  CalmIconButton(
+                    icon: Icons.delete_outline,
+                    tooltip: t.common.delete,
+                    size: m.isMobile ? 34 : 28,
+                    iconSize: m.isMobile ? 18 : 15,
+                    onPressed: () =>
+                        _deleteSelected(context, notifier, ref.read(provider)),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ],
     );
@@ -1181,7 +1315,7 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
 
   Future<void> _deleteSelected(
     BuildContext context,
-    ComicEditCubit cubit,
+    ComicEdit notifier,
     ComicEditState state,
   ) async {
     final count = state.selectedImagePaths.length;
@@ -1192,12 +1326,12 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
       message: t.comicEdit.deleteImagesMessage(count: count),
     );
     if (!confirmed) return;
-    await cubit.deleteSelectedImages();
+    await notifier.deleteSelectedImages();
   }
 
   Future<void> _moveSelected(
     BuildContext context,
-    ComicEditCubit cubit,
+    ComicEdit notifier,
     ComicEditState state,
   ) async {
     final targets = state.chapters
@@ -1226,7 +1360,7 @@ class _ImageGridPaneState extends State<_ImageGridPane> {
       ],
     );
     if (target == null) return;
-    await cubit.moveSelectedToChapter(target);
+    await notifier.moveSelectedToChapter(target);
   }
 }
 
@@ -1260,7 +1394,6 @@ Future<bool> _confirmDelete(
 
 class _ImageTile extends StatelessWidget {
   const _ImageTile({
-    super.key,
     required this.localPath,
     required this.index,
     required this.selected,
@@ -1492,17 +1625,19 @@ class _CoverImageSelection {
 
 Future<void> _pickCoverFromComic(
   BuildContext context,
-  ComicEditCubit cubit,
-  ComicEditState state,
-) async {
+  ComicEdit notifier,
+  ComicEditState state, {
+  required String from,
+  required String comicId,
+}) async {
   final selection = await showCalmDialog<_CoverImageSelection>(
     context,
     title: t.comicEdit.chooseCoverImage,
     icon: Icons.collections_outlined,
     maxWidth: 560,
     bodyBuilder: (ctx) => _CoverImagePickerBody(
-      from: cubit.from,
-      comicId: cubit.comicId,
+      from: from,
+      comicId: comicId,
       chapters: state.chapters,
       imageRevision: state.imageRevision,
       onPick: (value) => Navigator.of(ctx).pop(value),
@@ -1516,7 +1651,7 @@ Future<void> _pickCoverFromComic(
     ],
   );
   if (selection == null) return;
-  await cubit.saveCoverFromImage(selection.chapterId, selection.imagePath);
+  await notifier.saveCoverFromImage(selection.chapterId, selection.imagePath);
 }
 
 class _CoverImagePickerBody extends StatefulWidget {
@@ -1756,13 +1891,13 @@ Future<void> _cleanupPickedTempFiles(List<File> files) async {
   }
 }
 
-Future<void> _pickCover(ComicEditCubit cubit) async {
+Future<void> _pickCover(ComicEdit notifier) async {
   try {
     final picked = await _pickComicPhotos(multiple: false);
     if (picked.files.isEmpty) return;
     try {
-      if (!cubit.isClosed) {
-        await cubit.saveCover(picked.files.single);
+      if (notifier.isMounted) {
+        await notifier.saveCover(picked.files.single);
       }
     } finally {
       if (picked.cleanupAfterUse) {
@@ -1774,7 +1909,7 @@ Future<void> _pickCover(ComicEditCubit cubit) async {
   }
 }
 
-Future<void> _importChapters(BuildContext context, ComicEditCubit cubit) async {
+Future<void> _importChapters(BuildContext context, ComicEdit notifier) async {
   final choice = await showCalmSheet<String>(
     context,
     title: t.comicEdit.importChapters,
@@ -1815,8 +1950,8 @@ Future<void> _importChapters(BuildContext context, ComicEditCubit cubit) async {
     final picked = choice == 'folder'
         ? await pickLocalComicDirectory()
         : await pickLocalComicArchive();
-    if (picked == null || cubit.isClosed) return;
-    await cubit.importChaptersFromPath(
+    if (picked == null || !notifier.isMounted) return;
+    await notifier.importChaptersFromPath(
       sourcePath: picked.path,
       isDirectory: picked.isDirectory,
       cleanupRoot: picked.cleanupRoot,
@@ -1829,7 +1964,7 @@ Future<void> _importChapters(BuildContext context, ComicEditCubit cubit) async {
 
 Future<void> _importImages(
   BuildContext context,
-  ComicEditCubit cubit,
+  ComicEdit notifier,
   ComicEditState state,
 ) async {
   if (state.chapters.isEmpty) {
@@ -1845,8 +1980,8 @@ Future<void> _importImages(
     final picked = await _pickComicPhotos(multiple: true);
     if (picked.files.isEmpty) return;
     try {
-      if (!cubit.isClosed) {
-        await cubit.importImagesToChapter(chapterId, picked.files);
+      if (notifier.isMounted) {
+        await notifier.importImagesToChapter(chapterId, picked.files);
       }
     } finally {
       if (picked.cleanupAfterUse) {
@@ -1895,7 +2030,7 @@ String _chapterDisplayName(Map<String, dynamic> chapter) {
 
 Future<void> _editChapterVolume(
   BuildContext context,
-  ComicEditCubit cubit,
+  ComicEdit notifier,
   Map<String, dynamic> chapter,
 ) async {
   final value = await _showNameDialog(
@@ -1905,12 +2040,12 @@ Future<void> _editChapterVolume(
     initial: chapter['groupTitle']?.toString() ?? '',
   );
   if (value == null) return;
-  await cubit.setChapterVolume(comicEditChapterId(chapter), value);
+  await notifier.setChapterVolume(comicEditChapterId(chapter), value);
 }
 
 Future<void> _renameChapter(
   BuildContext context,
-  ComicEditCubit cubit,
+  ComicEdit notifier,
   Map<String, dynamic> chapter,
 ) async {
   final value = await _showNameDialog(
@@ -1920,12 +2055,14 @@ Future<void> _renameChapter(
     initial: chapter['name']?.toString() ?? '',
   );
   if (value == null) return;
-  await cubit.renameChapter(comicEditChapterId(chapter), value);
+  await notifier.renameChapter(comicEditChapterId(chapter), value);
 }
 
 Future<void> _addChapter(
   BuildContext context,
-  ComicEditCubit cubit, {
+  WidgetRef ref, {
+  required String from,
+  required String comicId,
   VoidCallback? onAdded,
 }) async {
   final value = await _showNameDialog(
@@ -1934,20 +2071,22 @@ Future<void> _addChapter(
     hint: t.comicEdit.addChapterHint,
   );
   if (value == null) return;
-  await cubit.addChapter(value);
-  if (!cubit.isClosed && cubit.state.error.isEmpty) {
+  final provider = comicEditProvider(from: from, comicId: comicId);
+  final notifier = ref.read(provider.notifier);
+  await notifier.addChapter(value);
+  if (notifier.isMounted && ref.read(provider).error.isEmpty) {
     onAdded?.call();
   }
 }
 
 Future<void> _editTitle(
   BuildContext context,
-  ComicEditCubit cubit,
+  ComicEdit notifier,
   String title,
 ) async {
   final value = await _showTitleDialog(context, initial: title);
-  if (value == null || cubit.isClosed) return;
-  await cubit.saveTitle(value);
+  if (value == null || !notifier.isMounted) return;
+  await notifier.saveTitle(value);
 }
 
 Future<String?> _showTitleDialog(

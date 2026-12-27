@@ -1,9 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/object_box/model.dart';
-import 'package:zephyr/page/plugin_home/cubit/plugin_home_cubit.dart';
+import 'package:zephyr/page/plugin_home/provider/plugin_home_provider.dart';
 import 'package:zephyr/plugin/plugin_bytecode_cache.dart';
 import 'package:zephyr/plugin/plugin_registry_service.dart';
 import 'package:zephyr/src/rust/api/qjs.dart';
@@ -86,71 +87,74 @@ void main() {
   });
 
   test('首页选中插件后不等待 init 成功，搜索 source 已可用', () async {
-    final home = PluginHomeCubit(
-      bundleFnPath: 'getPluginHomePagesBundle',
-      capabilityFlag: 'haveHome',
-      readMemory: () async => null,
-      writeMemory: (_) async {},
+    final container = ProviderContainer(
+      overrides: [
+        pluginHomeReadMemoryProvider.overrideWithValue((_) async => null),
+        pluginHomeWriteMemoryProvider.overrideWithValue((_, _) async {}),
+      ],
     );
+    addTearDown(container.dispose);
+    final provider = pluginHomeProvider(PluginHomeMode.home);
+    final sub = container.listen(provider, (_, _) {});
+    addTearDown(sub.close);
 
-    try {
-      expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
+    expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
 
-      await home.load();
+    await container.read(provider.notifier).load();
 
-      expect(home.state.pluginId, _uuid);
-      expect(home.state.error, isNotEmpty);
-      expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
-    } finally {
-      await home.close();
-    }
+    final state = container.read(provider);
+    expect(state.pluginId, _uuid);
+    expect(state.error, isNotEmpty);
+    expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
   });
 
   test('init 抛错不影响首页 bundle 加载', () async {
     await _useInitFailsScript();
 
-    final home = PluginHomeCubit(
-      bundleFnPath: 'getPluginHomePagesBundle',
-      capabilityFlag: 'haveHome',
-      readMemory: () async => null,
-      writeMemory: (_) async {},
+    final container = ProviderContainer(
+      overrides: [
+        pluginHomeReadMemoryProvider.overrideWithValue((_) async => null),
+        pluginHomeWriteMemoryProvider.overrideWithValue((_, _) async {}),
+      ],
     );
+    addTearDown(container.dispose);
+    final provider = pluginHomeProvider(PluginHomeMode.home);
+    final sub = container.listen(provider, (_, _) {});
+    addTearDown(sub.close);
 
-    try {
-      await home.load();
+    await container.read(provider.notifier).load();
 
-      expect(home.state.pluginId, _uuid);
-      expect(home.state.error, isEmpty);
-      expect(home.state.bundle, isNotNull);
-      // init 失败不应阻塞 bundle，也不应把插件标记为已就绪。
-      expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
-      // 等后台 init 的失败日志/清理跑完，避免测试结束后还动 runtime。
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    } finally {
-      await home.close();
-    }
+    final state = container.read(provider);
+    expect(state.pluginId, _uuid);
+    expect(state.error, isEmpty);
+    expect(state.bundle, isNotNull);
+    // init 失败不应阻塞 bundle，也不应把插件标记为已就绪。
+    expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
+    // 等后台 init 的失败日志/清理跑完，避免测试结束后还动 runtime。
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   });
 
   test('init 抛错不影响云收藏页 bundle 加载', () async {
     await _useInitFailsScript();
 
-    final page = PluginHomeCubit(
-      bundleFnPath: 'getPluginCloudFavoritePagesBundle',
-      capabilityFlag: 'haveCloudFavorite',
-      readMemory: () async => null,
-      writeMemory: (_) async {},
+    final container = ProviderContainer(
+      overrides: [
+        pluginHomeReadMemoryProvider.overrideWithValue((_) async => null),
+        pluginHomeWriteMemoryProvider.overrideWithValue((_, _) async {}),
+      ],
     );
+    addTearDown(container.dispose);
+    final provider = pluginHomeProvider(PluginHomeMode.cloudFavorite);
+    final sub = container.listen(provider, (_, _) {});
+    addTearDown(sub.close);
 
-    try {
-      await page.load();
+    await container.read(provider.notifier).load();
 
-      expect(page.state.pluginId, _uuid);
-      expect(page.state.error, isEmpty);
-      expect(page.state.bundle, isNotNull);
-      expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    } finally {
-      await page.close();
-    }
+    final state = container.read(provider);
+    expect(state.pluginId, _uuid);
+    expect(state.error, isEmpty);
+    expect(state.bundle, isNotNull);
+    expect(PluginRegistryService.I.isPluginInitOk(_uuid), isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   });
 }

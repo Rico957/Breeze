@@ -1,8 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:zephyr/config/client_mode/app_client_mode.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/plugin_settings/cubit/plugin_settings_cubit.dart';
+import 'package:zephyr/page/plugin_settings/provider/plugin_settings_provider.dart';
 import 'package:zephyr/page/plugin_settings/widgets/plugin_settings_sections.dart';
 import 'package:zephyr/page/setting/common/plugin_user_info_card.dart';
 import 'package:zephyr/page/setting/common/setting_ui.dart';
@@ -31,6 +30,8 @@ class PluginSettingsContent extends StatelessWidget {
     required this.onOpenDetailPage,
     required this.onCommitField,
     required this.onRunAction,
+    this.onRetryLoad,
+    this.onRetryLoadUserInfo,
   });
 
   final String from;
@@ -40,6 +41,8 @@ class PluginSettingsContent extends StatelessWidget {
   final String debugUrl;
   final bool deleted;
   final String pluginVersion;
+  final VoidCallback? onRetryLoad;
+  final VoidCallback? onRetryLoadUserInfo;
   final Future<void> Function({required bool enabled, required String url})
   onUpdateDebugConfig;
   final Future<void> Function() onConfirmDeletePlugin;
@@ -103,8 +106,7 @@ class PluginSettingsContent extends StatelessWidget {
               errorDetail: state.userInfoError,
               errorDetailMaxLines: 2,
               retryLabel: t.common.retry,
-              onRetry: () =>
-                  context.read<PluginSettingsCubit>().loadUserInfo(from),
+              onRetry: onRetryLoadUserInfo,
             ),
           ),
         );
@@ -214,7 +216,7 @@ class PluginSettingsContent extends StatelessWidget {
         errorDetail: state.error,
         errorDetailMaxLines: 3,
         retryLabel: t.common.retry,
-        onRetry: () => context.read<PluginSettingsCubit>().load(from),
+        onRetry: onRetryLoad,
       ),
     );
   }

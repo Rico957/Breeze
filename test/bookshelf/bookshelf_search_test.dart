@@ -1,11 +1,10 @@
 import 'package:flutter/rendering.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/bookshelf/bloc/folder_shelf_bloc.dart';
 import 'package:zephyr/page/bookshelf/models/shelf_page_mode.dart';
+import 'package:zephyr/page/bookshelf/provider/folder_shelf_provider.dart';
 import 'package:zephyr/page/bookshelf/view/bookshelf_page.dart';
 import 'package:zephyr/page/bookshelf/widgets/folder_shelf_page.dart';
 import 'package:zephyr/page/search/widget/search_input_dialog.dart';
@@ -85,17 +84,14 @@ void main() {
         final page = find.byWidgetPredicate(
           (w) => w is FolderShelfPage && w.mode == mode,
         );
-        final body = find.descendant(
-          of: page,
-          matching: find.byType(
-            BlocConsumer<FolderShelfBloc, FolderShelfState>,
-          ),
+        final container = ProviderScope.containerOf(
+          tester.element(page),
+          listen: false,
         );
-        final bloc = tester.element(body).read<FolderShelfBloc>();
         Future<void> waitForQuery(String keyword) async {
           for (var attempt = 0; attempt < 150; attempt++) {
-            if (!bloc.state.isLoading &&
-                bloc.state.search?.keyword == keyword) {
+            final state = container.read(folderShelfProvider(mode));
+            if (!state.isLoading && state.search?.keyword == keyword) {
               return;
             }
             await tester.runAsync(
@@ -103,7 +99,9 @@ void main() {
             );
             await tester.pump();
           }
-          fail('书架未加载关键词 "$keyword"：${bloc.state.error}');
+          fail(
+            '书架未加载关键词 "$keyword"：${container.read(folderShelfProvider(mode)).error}',
+          );
         }
 
         await waitForQuery(query);

@@ -1,11 +1,10 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:zephyr/config/router/router.gr.dart';
+import 'package:zephyr/provider/picture_provider.dart';
 import 'package:zephyr/ui/ui.dart';
-import 'package:zephyr/widgets/picture_bloc/bloc/picture_bloc.dart';
-import 'package:zephyr/widgets/picture_bloc/models/picture_info.dart';
 import 'package:zephyr/type/enum.dart';
 import 'package:zephyr/util/io/local_image.dart';
 
@@ -142,7 +141,7 @@ class _CreatorLinkCardState extends State<CreatorLinkCard> {
   }
 }
 
-class _CreatorAvatarImage extends StatelessWidget {
+class _CreatorAvatarImage extends ConsumerWidget {
   const _CreatorAvatarImage({
     required this.pictureInfo,
     required this.errorAssetPath,
@@ -154,7 +153,7 @@ class _CreatorAvatarImage extends StatelessWidget {
   static const double _size = 46;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
     final m = context.calmMetrics;
     final hasRemoteOrLocalSource =
@@ -172,71 +171,61 @@ class _CreatorAvatarImage extends StatelessWidget {
 
     final avatar = !hasRemoteOrLocalSource
         ? fallbackAsset()
-        : BlocProvider(
-            create: (context) => PictureBloc()..add(GetPicture(pictureInfo)),
-            child: BlocBuilder<PictureBloc, PictureLoadState>(
-              builder: (context, state) {
-                switch (state.status) {
-                  case PictureLoadStatus.initial:
-                    return Center(
-                      child: LoadingAnimationWidget.waveDots(
-                        color: c.accent,
-                        size: 22,
+        : ref
+              .watch(cachedPictureProvider(pictureInfo: pictureInfo))
+              .when(
+                skipLoadingOnReload: false,
+                loading: () => Center(
+                  child: LoadingAnimationWidget.waveDots(
+                    color: c.accent,
+                    size: 22,
+                  ),
+                ),
+                data: (imagePath) => MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () {
+                      context.pushRoute(
+                        FullRouteImageRoute(imagePath: imagePath),
+                      );
+                    },
+                    child: ClipOval(
+                      child: SizedBox(
+                        width: _size,
+                        height: _size,
+                        child: localImage(imagePath, fit: BoxFit.cover),
                       ),
-                    );
-                  case PictureLoadStatus.success:
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: () {
-                          context.pushRoute(
-                            FullRouteImageRoute(imagePath: state.imagePath!),
-                          );
-                        },
-                        child: ClipOval(
-                          child: SizedBox(
-                            width: _size,
-                            height: _size,
-                            child: localImage(
-                              state.imagePath,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
+                    ),
+                  ),
+                ),
+                error: (error, _) {
+                  if (isPictureNotFoundError(error)) {
+                    return fallbackAsset();
+                  }
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => ref.invalidate(
+                        cachedPictureProvider(pictureInfo: pictureInfo),
+                      ),
+                      child: Container(
+                        width: _size,
+                        height: _size,
+                        decoration: BoxDecoration(
+                          color: c.dangerSoft,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.refresh_rounded,
+                          size: m.isMobile ? 20 : 18,
+                          color: c.danger,
                         ),
                       ),
-                    );
-                  case PictureLoadStatus.failure:
-                    if (state.result.toString().contains('404')) {
-                      return fallbackAsset();
-                    }
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: () {
-                          context.read<PictureBloc>().add(
-                            GetPicture(pictureInfo),
-                          );
-                        },
-                        child: Container(
-                          width: _size,
-                          height: _size,
-                          decoration: BoxDecoration(
-                            color: c.dangerSoft,
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            Icons.refresh_rounded,
-                            size: m.isMobile ? 20 : 18,
-                            color: c.danger,
-                          ),
-                        ),
-                      ),
-                    );
-                }
-              },
-            ),
-          );
+                    ),
+                  );
+                },
+              );
 
     return SizedBox(
       width: _size + 4,
