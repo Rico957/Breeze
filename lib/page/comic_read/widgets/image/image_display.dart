@@ -1,15 +1,15 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
+import 'package:zephyr/main.dart';
+import 'package:zephyr/page/comic_read/method/image_header_size.dart';
+import 'package:zephyr/page/comic_read/provider/reader_image_size_provider.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 import 'package:zephyr/provider/comic_read_preference_provider.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
-import 'package:zephyr/main.dart';
-import 'package:zephyr/page/comic_read/cubit/image_size_cubit.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
-import 'package:zephyr/page/comic_read/method/image_header_size.dart';
 import 'package:zephyr/util/io/local_image.dart';
 
 class ImageDisplay extends ConsumerStatefulWidget {
@@ -114,7 +114,7 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
 
     if (headerSize != null && headerSize.width > 0 && headerSize.height > 0) {
       _aspectRatio = headerSize.height / headerSize.width;
-      _reportSizeToCubit();
+      _reportSizeToNotifier();
       return;
     }
 
@@ -136,7 +136,7 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
         if (width <= 0 || height <= 0) return;
 
         _aspectRatio = height / width;
-        _reportSizeToCubit();
+        _reportSizeToNotifier();
       },
       onError: (exception, stackTrace) {
         logger.e('Failed to resolve image size: $exception');
@@ -148,11 +148,11 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
     newStream.addListener(newListener);
   }
 
-  void _reportSizeToCubit() {
+  void _reportSizeToNotifier() {
     if (!mounted) return;
     final renderBox = context.findRenderObject() as RenderBox?;
     if (renderBox != null && renderBox.hasSize) {
-      _updateCubitSize(renderBox.size.width);
+      _updateImageSize(renderBox.size.width);
       return;
     }
     // 首次布局还没完成，等这一帧结束后再上报。
@@ -160,20 +160,19 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox?;
       if (box != null && box.hasSize) {
-        _updateCubitSize(box.size.width);
+        _updateImageSize(box.size.width);
       }
     });
   }
 
-  void _updateCubitSize(double actualWidth) {
+  void _updateImageSize(double actualWidth) {
     final ratio = _aspectRatio;
     if (ratio == null || actualWidth <= 0) return;
 
     final index = widget.sizeCacheIndex;
-    final notifier = context.read<ImageSizeCubit>();
+    final notifier = ref.read(readerImageSizeProvider.notifier);
 
     final double finalHeight = ratio * actualWidth;
-
     final currentCachedSize = notifier.getSize(index);
 
     if (!currentCachedSize.isCached ||
@@ -200,56 +199,70 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
 
   @override
   Widget build(BuildContext context) {
-    final readSetting = ref.watchEffectiveReadSetting();
+    // 仅监听真正影响本图渲染的阅读设置字段，其余设置变更不重建图片。
+    final displayConfig = ref.watch(
+      effectiveReadSettingProvider.select(
+        (s) => (
+          bgMode: s.readerBackgroundMode,
+          decodeMode: s.imageDecodeMode,
+          canUseEinkMask:
+              !isColumn && s.readMode != kReadModeColumn && s.einkOptimization,
+        ),
+      ),
+    );
     final showStaticPlaceholder = ref.watch(
       globalSettingNotifierProvider.select(
         (state) => state.eInkSetting.shouldRemoveLoadingSpinner,
       ),
     );
-    final brightness = Theme.of(context).brightness;
-    final backgroundColor = readSetting.resolveReaderBackgroundColor(
-      brightness,
-    );
-    final foregroundColor = readSetting.resolveReaderForegroundColor(
-      brightness,
-    );
-    final progressColor = foregroundColor.withValues(alpha: 0.3);
-    final readMode = ref.watchEffectiveReadMode();
-    final currentPageIndex = context.select(
-      (ReaderCubit c) => c.state.currentSlot,
-    );
-    final decodeMode = readSetting.imageDecodeMode;
-    final isZoomed = context.select((ReaderCubit c) => c.state.isZoomed);
-    final isZoomTarget = isColumn
-        ? (currentPageIndex - widget.pageSlotIndex).abs() <= 1
-        : currentPageIndex == widget.pageSlotIndex;
 
-    if (decodeMode == ReaderImageDecodeMode.smart && isZoomed && isZoomTarget) {
+    final brightness = Theme.of(context).brightness;
+    final bgHelper = ReadSettingState(
+      readerBackgroundMode: displayConfig.bgMode,
+    );
+    final backgroundColor = bgHelper.resolveReaderBackgroundColor(brightness);
+    final foregroundColor = bgHelper.resolveReaderForegroundColor(brightness);
+    final progressColor = foregroundColor.withValues(alpha: 0.3);
+
+    // 关键性能优化：使用按需 family Provider；未放大时不订阅 currentSlot，
+    // 正常滚动翻页时所有已挂载图片均 0 次重建。
+    final shouldUpgradeNow =
+        displayConfig.decodeMode == ReaderImageDecodeMode.smart &&
+        !_upgradedToOriginal &&
+        ref.watch(
+          readerShouldUpgradeImageProvider(
+            slotIndex: widget.pageSlotIndex,
+            isColumn: isColumn,
+          ),
+        );
+
+    if (displayConfig.decodeMode == ReaderImageDecodeMode.smart &&
+        shouldUpgradeNow) {
       // 单页一旦在放大时切过原图，缩回时不立刻退回 ResizeImage，避免来回缩放闪烁/重复解码。
       _upgradedToOriginal = true;
-    } else if (decodeMode != ReaderImageDecodeMode.smart) {
+    } else if (displayConfig.decodeMode != ReaderImageDecodeMode.smart) {
       _upgradedToOriginal = false;
     }
 
-    final useOriginalResolution = switch (decodeMode) {
+    final useOriginalResolution = switch (displayConfig.decodeMode) {
       ReaderImageDecodeMode.original => true,
       ReaderImageDecodeMode.screenFit => false,
       ReaderImageDecodeMode.smart => _upgradedToOriginal,
     };
 
-    final canUseEinkMask =
-        !isColumn && readMode != 0 && readSetting.einkOptimization;
+    // 仅在横向墨水屏遮罩启用时，才监听“本图是否成为当前页”的 family Provider。
     final isActiveRowImage =
-        !isColumn && currentPageIndex == widget.pageSlotIndex;
+        displayConfig.canUseEinkMask &&
+        ref.watch(readerIsActiveRowSlotProvider(widget.pageSlotIndex));
 
-    if (canUseEinkMask && isActiveRowImage && !_wasRowActive) {
+    if (displayConfig.canUseEinkMask && isActiveRowImage && !_wasRowActive) {
       _wasRowActive = true;
-      _startEinkDelayIfNeeded(readSetting);
+      _startEinkDelayIfNeeded(ref.readEffectiveReadSetting());
     } else if (!isActiveRowImage && _wasRowActive) {
       _wasRowActive = false;
     }
 
-    if (!canUseEinkMask && !_einkDelayFinished) {
+    if (!displayConfig.canUseEinkMask && !_einkDelayFinished) {
       _einkDelayTimer?.cancel();
       _einkDelayFinished = true;
     }
@@ -266,7 +279,7 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
 
         if (_aspectRatio != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _updateCubitSize(width);
+            if (mounted) _updateImageSize(width);
           });
         }
 
@@ -307,7 +320,9 @@ class _ImageDisplayState extends ConsumerState<ImageDisplay> {
                 _hasLoadedFrame = true;
               }
 
-              if (canUseEinkMask && isActiveRowImage && !_einkDelayFinished) {
+              if (displayConfig.canUseEinkMask &&
+                  isActiveRowImage &&
+                  !_einkDelayFinished) {
                 return Container(width: width, color: Colors.white);
               }
 

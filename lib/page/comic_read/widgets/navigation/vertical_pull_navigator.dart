@@ -2,8 +2,8 @@ import 'package:easy_refresh/easy_refresh.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/provider/comic_read_preference_provider.dart';
 import 'package:zephyr/i18n/strings.g.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
 
 class VerticalPullNavigator extends ConsumerWidget {
@@ -27,10 +27,12 @@ class VerticalPullNavigator extends ConsumerWidget {
     const offset = 8;
     final triggerOffset = context.screenHeight / offset;
     final brightness = Theme.of(context).brightness;
-    final readSetting = ref.watchEffectiveReadSetting();
-    final foregroundColor = readSetting.resolveReaderForegroundColor(
-      brightness,
+    // 只监听背景色模式，避免其它阅读设置变更重建整个下拉导航壳。
+    final bgMode = ref.watch(
+      effectiveReadSettingProvider.select((s) => s.readerBackgroundMode),
     );
+    final foregroundColor = ReadSettingState(readerBackgroundMode: bgMode)
+        .resolveReaderForegroundColor(brightness);
     final textStyle = TextStyle(color: foregroundColor);
     final iconTheme = IconThemeData(color: foregroundColor);
 

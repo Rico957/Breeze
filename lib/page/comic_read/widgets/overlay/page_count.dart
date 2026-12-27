@@ -3,21 +3,21 @@ import 'dart:ui';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/provider/global_setting_provider.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
 import 'package:zephyr/ui/ui.dart';
-import 'package:zephyr/util/ohos/platform.dart';
 import 'package:zephyr/util/ohos/file_bridge.dart';
+import 'package:zephyr/util/ohos/platform.dart';
 import 'package:zephyr/util/platform/platform_compat.dart';
 
 class PageCountWidget extends ConsumerStatefulWidget {
-  final String epPages;
+  final String? epPages;
   final int Function()? getCurrentChapterStartSlot;
   final int Function()? getCurrentChapterSlotCount;
   final bool Function(int globalSlot)? isTransitionSlot;
@@ -26,7 +26,7 @@ class PageCountWidget extends ConsumerStatefulWidget {
 
   const PageCountWidget({
     super.key,
-    required this.epPages,
+    this.epPages,
     this.getCurrentChapterStartSlot,
     this.getCurrentChapterSlotCount,
     this.isTransitionSlot,
@@ -265,52 +265,68 @@ class _PageCountWidgetState extends ConsumerState<PageCountWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final pageIndex = context.select<ReaderCubit, int>(
-      (value) => value.state.currentSlot,
+    // 仅监听页码浮层自己展示所需的最小状态集合。
+    final pageIndex = ref.watch(
+      readerProgressProvider.select((state) => state.currentSlot),
     );
-    final ReadSettingState readSetting =
-        widget.effectiveReadSetting ??
-        ref.watch(
-          globalSettingNotifierProvider.select((state) => state.readSetting),
-        );
+    final chapterEpPages = ref.watch(
+      readerCurrentChapterProvider.select((chapter) => chapter?.epInfo.epPages),
+    );
+    final chapterRange = ref.watch(readerChapterSlotRangeProvider);
+    final seamlessEnabled = ref
+        .read(readerSeamlessProvider.notifier)
+        .isSeamlessEnabled;
 
-    final showPage = readSetting.pageInfoShowPage;
-    final showNetwork = readSetting.pageInfoShowNetwork;
-    final showBattery = readSetting.pageInfoShowBattery;
-    final showTime = readSetting.pageInfoShowTime;
-    final opacityPercent = readSetting.pageInfoOpacityPercent.clamp(20, 100);
-    final fontSize = readSetting.pageInfoFontSize.clamp(10, 20).toDouble();
+    final infoConfig = widget.effectiveReadSetting != null
+        ? _extractInfoConfig(widget.effectiveReadSetting!)
+        : ref.watch(effectiveReadSettingProvider.select(_extractInfoConfig));
+
+    final showPage = infoConfig.showPage;
+    final showNetwork = infoConfig.showNetwork;
+    final showBattery = infoConfig.showBattery;
+    final showTime = infoConfig.showTime;
+    final opacityPercent = infoConfig.opacityPercent.clamp(20, 100);
+    final fontSize = infoConfig.fontSize.clamp(10, 20).toDouble();
 
     if (!showPage && !showNetwork && !showBattery && !showTime) {
       return const Positioned(top: 0, left: 0, child: SizedBox.shrink());
     }
 
     final mediaPadding = MediaQuery.paddingOf(context);
-    final edge = readSetting.pageInfoEdgePadding.clamp(0, 48).toDouble();
+    final edge = infoConfig.edgePadding.clamp(0, 48).toDouble();
     final sideExtra =
-        readSetting.pageInfoHorizontalPosition ==
-            ReaderInfoHorizontalPosition.center
+        infoConfig.horizontalPosition == ReaderInfoHorizontalPosition.center
         ? 0.0
         : (BreezePlatform.isIOS ? 22.0 : 12.0);
     final verticalExtra = BreezePlatform.isIOS ? 6.0 : 2.0;
     final showInStatusBar =
-        readSetting.pageInfoVerticalPosition ==
-            ReaderInfoVerticalPosition.top &&
-        readSetting.pageInfoTopInStatusBar;
+        infoConfig.verticalPosition == ReaderInfoVerticalPosition.top &&
+        infoConfig.topInStatusBar;
 
     final verticalOffset =
-        readSetting.pageInfoVerticalPosition == ReaderInfoVerticalPosition.top
+        infoConfig.verticalPosition == ReaderInfoVerticalPosition.top
         ? (showInStatusBar ? edge : mediaPadding.top + edge + verticalExtra)
         : mediaPadding.bottom + edge + verticalExtra;
 
-    final parsedEpPages = int.tryParse(widget.epPages);
+    final rawEpPages = (chapterEpPages != null && chapterEpPages.isNotEmpty)
+        ? chapterEpPages
+        : (widget.epPages ?? '');
+    final parsedEpPages = int.tryParse(rawEpPages);
     final totalPageCount = (parsedEpPages != null && parsedEpPages > 0)
         ? parsedEpPages
         : 1;
-    final chapterStartSlot = widget.getCurrentChapterStartSlot?.call() ?? 0;
+    final chapterStartSlot =
+        widget.getCurrentChapterStartSlot?.call() ??
+        (seamlessEnabled ? chapterRange.startSlot : 0);
     final chapterSlotCount =
-        widget.getCurrentChapterSlotCount?.call() ?? totalPageCount;
-    final isTransitionSlot = widget.isTransitionSlot?.call(pageIndex) ?? false;
+        widget.getCurrentChapterSlotCount?.call() ??
+        (seamlessEnabled && chapterRange.slotCount > 0
+            ? chapterRange.slotCount
+            : totalPageCount);
+    final isTransitionSlot =
+        widget.isTransitionSlot?.call(pageIndex) ??
+        (seamlessEnabled &&
+            ref.read(readerSlotLayoutProvider).isTransitionSlot(pageIndex));
     final String transitionText = widget.transitionText.isEmpty
         ? t.reader.chapterTransition
         : widget.transitionText;
@@ -324,9 +340,9 @@ class _PageCountWidgetState extends ConsumerState<PageCountWidget> {
       );
       final currentDisplayPage = getDisplayPageNumber(
         slotIndex: localSlotIndex,
-        enableDoublePage: readSetting.doublePageMode,
+        enableDoublePage: infoConfig.doublePageMode,
         insertLeadingBlank:
-            readSetting.doublePageMode && readSetting.doublePageLeadingBlank,
+            infoConfig.doublePageMode && infoConfig.doublePageLeadingBlank,
       ).clamp(1, totalPageCount);
       pageText = '$currentDisplayPage/$totalPageCount';
     }
@@ -345,9 +361,8 @@ class _PageCountWidgetState extends ConsumerState<PageCountWidget> {
       fontSize: fontSize,
     );
 
-    final isTop =
-        readSetting.pageInfoVerticalPosition == ReaderInfoVerticalPosition.top;
-    final horizontalPosition = readSetting.pageInfoHorizontalPosition;
+    final isTop = infoConfig.verticalPosition == ReaderInfoVerticalPosition.top;
+    final horizontalPosition = infoConfig.horizontalPosition;
 
     if (horizontalPosition == ReaderInfoHorizontalPosition.center) {
       return Positioned(
@@ -377,7 +392,37 @@ class _PageCountWidgetState extends ConsumerState<PageCountWidget> {
       child: panel,
     );
   }
+
+  static _PageInfoConfig _extractInfoConfig(ReadSettingState s) => (
+    showPage: s.pageInfoShowPage,
+    showNetwork: s.pageInfoShowNetwork,
+    showBattery: s.pageInfoShowBattery,
+    showTime: s.pageInfoShowTime,
+    opacityPercent: s.pageInfoOpacityPercent,
+    fontSize: s.pageInfoFontSize,
+    edgePadding: s.pageInfoEdgePadding,
+    verticalPosition: s.pageInfoVerticalPosition,
+    horizontalPosition: s.pageInfoHorizontalPosition,
+    topInStatusBar: s.pageInfoTopInStatusBar,
+    doublePageMode: s.doublePageMode,
+    doublePageLeadingBlank: s.doublePageLeadingBlank,
+  );
 }
+
+typedef _PageInfoConfig = ({
+  bool showPage,
+  bool showNetwork,
+  bool showBattery,
+  bool showTime,
+  int opacityPercent,
+  int fontSize,
+  int edgePadding,
+  ReaderInfoVerticalPosition verticalPosition,
+  ReaderInfoHorizontalPosition horizontalPosition,
+  bool topInStatusBar,
+  bool doublePageMode,
+  bool doublePageLeadingBlank,
+});
 
 class _PageInfoPanel extends StatelessWidget {
   final String pageText;

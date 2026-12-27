@@ -1,9 +1,9 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/overlay/page_count.dart';
 import 'package:zephyr/ui/ui.dart';
 
@@ -11,17 +11,22 @@ import '../support/global_setting_test_helper.dart';
 
 void main() {
   Widget harness({
-    required ReaderCubit readerCubit,
+    ReaderProgressState initialProgress = const ReaderProgressState(
+      currentSlot: 0,
+    ),
     Brightness brightness = Brightness.light,
   }) {
     return ProviderScope(
-      child: BlocProvider.value(
-        value: readerCubit,
-        child: MaterialApp(
-          theme: ThemeData(brightness: brightness),
-          home: const Scaffold(
-            body: Stack(children: [PageCountWidget(epPages: '12')]),
-          ),
+      overrides: [
+        readerTotalSlotsProvider.overrideWithValue(12),
+        readerProgressProvider.overrideWith(
+          () => ReaderProgress(initialProgress),
+        ),
+      ],
+      child: MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        home: const Scaffold(
+          body: Stack(children: [PageCountWidget(epPages: '12')]),
         ),
       ),
     );
@@ -42,10 +47,6 @@ void main() {
 
   testWidgets('阅读器信息条背景透明度跟随 pageInfoOpacityPercent 变化并带高斯模糊', (tester) async {
     final globalStore = resetGlobalSettingForTest();
-    final readerCubit = ReaderCubit()
-      ..updateTotalSlots(12)
-      ..updateCurrentSlot(0);
-    addTearDown(readerCubit.close);
 
     globalStore.updateState(
       (current) => current.copyWith(
@@ -59,7 +60,7 @@ void main() {
       ),
     );
 
-    await tester.pumpWidget(harness(readerCubit: readerCubit));
+    await tester.pumpWidget(harness());
     await tester.pump();
 
     expect(capsuleDecoration(tester).color!.a, closeTo(0.2, 0.01));
@@ -108,10 +109,6 @@ void main() {
 
   testWidgets('浅色主题配合黑色阅读背景在 50% 透明度下仍使用深色文字与白底成对显示', (tester) async {
     final globalStore = resetGlobalSettingForTest();
-    final readerCubit = ReaderCubit()
-      ..updateTotalSlots(12)
-      ..updateCurrentSlot(0);
-    addTearDown(readerCubit.close);
 
     globalStore.updateState(
       (current) => current.copyWith(
@@ -126,9 +123,7 @@ void main() {
       ),
     );
 
-    await tester.pumpWidget(
-      harness(readerCubit: readerCubit, brightness: Brightness.light),
-    );
+    await tester.pumpWidget(harness(brightness: Brightness.light));
     await tester.pump();
 
     final textFinder = find.descendant(

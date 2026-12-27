@@ -279,33 +279,45 @@ class ComicReadPreferenceService {
   }
 }
 
+/// 当前阅读页有效阅读设置（全局 + 本漫覆盖合并结果）。
+///
+/// 仅订阅 `globalSettingNotifierProvider` 的 `readSetting` 子字段与
+/// `comicReadPreferenceNotifierProvider` 的 `override` 字段，避免主题、书架、同步等
+/// 无关全局设置变化时触发重算或导致阅读页重建；同时把 `resolveEffective` 合并结果
+/// 缓存为单个 Provider，供各子组件按需 `select` 自己关心的字段。
+@Riverpod(keepAlive: true)
+ReadSettingState effectiveReadSetting(Ref ref) {
+  final global = ref.watch(
+    globalSettingNotifierProvider.select((state) => state.readSetting),
+  );
+  final override = ref.watch(
+    comicReadPreferenceNotifierProvider.select((state) => state.override),
+  );
+  return ComicReadPreferenceService.resolveEffective(global, override);
+}
+
 /// 阅读页内计算有效阅读设置的便捷方法。
 ///
-/// 全局 `ReadSettingState.toJson()` 全量打底，本漫 patch 只盖有 key 的部分：
-/// 没 key = 没设置 = 跟随全局。以后加字段零改动。
-///
-/// `watch*` 建立订阅（全局设置与本漫覆盖都走 Riverpod），
-/// `read*` 只做一次性读取，适合事件回调。
+/// 底层走 [effectiveReadSettingProvider]，避免每个调用点重复执行 `toJson/fromJson`；
+/// 组件内建议优先用 `ref.watch(effectiveReadSettingProvider.select(...))` 只监听自己关心的字段。
 extension ComicReadPreferenceRefX on WidgetRef {
-  /// 监听全局 + 本漫覆盖，有覆盖用覆盖值。
-  ReadSettingState watchEffectiveReadSetting() {
-    final global = watch(globalSettingNotifierProvider).readSetting;
-    final override = watch(
-      comicReadPreferenceNotifierProvider.select((state) => state.override),
-    );
-    return ComicReadPreferenceService.resolveEffective(global, override);
-  }
+  /// 监听完整有效阅读设置（适合设置面板等需要大量字段的场景）。
+  ReadSettingState watchEffectiveReadSetting() =>
+      watch(effectiveReadSettingProvider);
 
-  /// 只取有效 `readMode`（监听）。
-  int watchEffectiveReadMode() => watchEffectiveReadSetting().readMode;
+  /// 精细监听有效阅读设置的单个或一组派生字段，避免无关设置变更触发重建。
+  T selectEffectiveReadSetting<T>(
+    T Function(ReadSettingState setting) selector,
+  ) => watch(effectiveReadSettingProvider.select(selector));
+
+  /// 只监听有效 `readMode`（其余阅读设置变更不会触发重建）。
+  int watchEffectiveReadMode() =>
+      watch(effectiveReadSettingProvider.select((state) => state.readMode));
 
   /// 不建立监听的一次性读取，适合事件回调/跳转逻辑。
-  ReadSettingState readEffectiveReadSetting() {
-    final global = read(globalSettingNotifierProvider).readSetting;
-    final override = read(comicReadPreferenceNotifierProvider).override;
-    return ComicReadPreferenceService.resolveEffective(global, override);
-  }
+  ReadSettingState readEffectiveReadSetting() =>
+      read(effectiveReadSettingProvider);
 
   /// 只取有效 `readMode`（一次性）。
-  int readEffectiveReadMode() => readEffectiveReadSetting().readMode;
+  int readEffectiveReadMode() => read(effectiveReadSettingProvider).readMode;
 }

@@ -2,13 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/page/comic_read/cubit/image_size_cubit.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_image_size_provider.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
 import 'package:zephyr/page/comic_read/widgets/image/image_display.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
 
@@ -37,47 +36,60 @@ Future<File> _createTempPngFile(WidgetTester tester) async {
   return File('${tempDir.path}/page.png')..writeAsBytesSync(_onePixelPng);
 }
 
-Future<void> _pumpImageDisplay(
+Future<ProviderContainer> _pumpImageDisplay(
   WidgetTester tester, {
   required File imageFile,
-  required ReaderCubit readerCubit,
+  ReaderProgressState initialProgress = const ReaderProgressState(),
+  bool initialZoomed = false,
   double width = 400,
   bool isColumn = true,
   int pageSlotIndex = 0,
 }) async {
-  final sizeCubit = ImageSizeCubit.create(
-    defaultWidth: width,
-    count: 5,
-    sourceTag: 'test',
-    pageKeys: const ['page_0', 'page_1', 'page_2', 'page_3', 'page_4'],
-    chapterOrder: 0,
-    persistedCache: const {},
+  final container = ProviderContainer(
+    overrides: [
+      readerProgressProvider.overrideWith(
+        () => ReaderProgress(initialProgress),
+      ),
+      readerZoomStateProvider.overrideWith(
+        () => ReaderZoomState((
+          isZoomed: initialZoomed,
+          isScrollLocked: false,
+          isCtrlPressed: false,
+        )),
+      ),
+      readerImageSizeProvider.overrideWith(
+        () => ReaderImageSize.withInitial(
+          defaultWidth: width,
+          count: 5,
+          sourceTag: 'test',
+          pageKeys: const ['page_0', 'page_1', 'page_2', 'page_3', 'page_4'],
+          chapterOrder: 0,
+          persistedCache: const {},
+        ),
+      ),
+    ],
   );
-  addTearDown(sizeCubit.close);
+  addTearDown(container.dispose);
 
   await tester.pumpWidget(
-    ProviderScope(
-      child: MultiBlocProvider(
-        providers: [
-          BlocProvider<ReaderCubit>.value(value: readerCubit),
-          BlocProvider<ImageSizeCubit>.value(value: sizeCubit),
-        ],
-        child: MaterialApp(
-          home: Scaffold(
-            body: SizedBox(
-              width: width,
-              child: ImageDisplay(
-                imagePath: imageFile.path,
-                isColumn: isColumn,
-                pageSlotIndex: pageSlotIndex,
-                sizeCacheIndex: pageSlotIndex,
-              ),
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: width,
+            child: ImageDisplay(
+              imagePath: imageFile.path,
+              isColumn: isColumn,
+              pageSlotIndex: pageSlotIndex,
+              sizeCacheIndex: pageSlotIndex,
             ),
           ),
         ),
       ),
     ),
   );
+  return container;
 }
 
 void main() {
@@ -88,14 +100,8 @@ void main() {
 
     final imageFile = await _createTempPngFile(tester);
     resetGlobalSettingForTest();
-    final readerCubit = ReaderCubit();
-    addTearDown(readerCubit.close);
 
-    await _pumpImageDisplay(
-      tester,
-      imageFile: imageFile,
-      readerCubit: readerCubit,
-    );
+    await _pumpImageDisplay(tester, imageFile: imageFile);
 
     final image = tester.widget<Image>(find.byType(Image));
     final provider = image.image;
@@ -111,13 +117,10 @@ void main() {
 
     final imageFile = await _createTempPngFile(tester);
     resetGlobalSettingForTest();
-    final readerCubit = ReaderCubit();
-    addTearDown(readerCubit.close);
 
-    await _pumpImageDisplay(
+    final container = await _pumpImageDisplay(
       tester,
       imageFile: imageFile,
-      readerCubit: readerCubit,
       width: 360,
       isColumn: false,
       pageSlotIndex: 0,
@@ -129,14 +132,14 @@ void main() {
     expect((image.image as ResizeImage).width, 360);
 
     // 2. 放大后活跃页切换为原图分辨率（不再包 ResizeImage）。
-    readerCubit.updateIsZoomed(true);
+    container.read(readerZoomStateProvider.notifier).setZoomed(true);
     await tester.pump();
 
     image = tester.widget<Image>(find.byType(Image));
     expect(image.image, isA<FileImage>());
 
     // 3. 缩回 1.0 后当前页仍保持原图，避免反复重解码和闪烁。
-    readerCubit.updateIsZoomed(false);
+    container.read(readerZoomStateProvider.notifier).setZoomed(false);
     await tester.pump();
 
     image = tester.widget<Image>(find.byType(Image));
@@ -150,19 +153,17 @@ void main() {
 
     final imageFile = await _createTempPngFile(tester);
     resetGlobalSettingForTest();
-    final readerCubit = ReaderCubit()..updateCurrentSlot(0);
-    addTearDown(readerCubit.close);
 
-    await _pumpImageDisplay(
+    final container = await _pumpImageDisplay(
       tester,
       imageFile: imageFile,
-      readerCubit: readerCubit,
+      initialProgress: const ReaderProgressState(currentSlot: 0),
       width: 360,
       isColumn: true,
       pageSlotIndex: 3,
     );
 
-    readerCubit.updateIsZoomed(true);
+    container.read(readerZoomStateProvider.notifier).setZoomed(true);
     await tester.pump();
 
     final image = tester.widget<Image>(find.byType(Image));
@@ -181,13 +182,11 @@ void main() {
       globalStore,
       const ReadSettingState(imageDecodeMode: ReaderImageDecodeMode.screenFit),
     );
-    final readerCubit = ReaderCubit()..updateIsZoomed(true);
-    addTearDown(readerCubit.close);
 
-    await _pumpImageDisplay(
+    final container = await _pumpImageDisplay(
       tester,
       imageFile: imageFile,
-      readerCubit: readerCubit,
+      initialZoomed: true,
       width: 360,
     );
 
@@ -196,7 +195,7 @@ void main() {
     expect((image.image as ResizeImage).width, 360);
 
     // 切换到原图分辨率模式，即使未放大也直接用原图。
-    readerCubit.updateIsZoomed(false);
+    container.read(readerZoomStateProvider.notifier).setZoomed(false);
     setReadSetting(
       globalStore,
       const ReadSettingState(imageDecodeMode: ReaderImageDecodeMode.original),

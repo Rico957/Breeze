@@ -1,234 +1,84 @@
-import 'dart:async';
-
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/provider/comic_read_preference_provider.dart';
-import 'package:zephyr/provider/global_setting_provider.dart';
-import 'package:zephyr/page/comic_read/cubit/image_size_cubit.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_seamless_cubit.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_seamless_state.dart';
-import 'package:zephyr/page/comic_read/method/image_size_cache_store.dart';
-import 'package:zephyr/page/comic_read/method/prefetch_image_sizes.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
-import 'package:zephyr/page/comic_read/model/normal_comic_ep_info.dart';
-import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
-import 'package:zephyr/util/context/context_extensions.dart';
 
-class ComicReadSuccessWidget extends ConsumerStatefulWidget {
-  final String comicId;
-  final String from;
-  final NormalComicEpInfo epInfo;
-  final int chapterOrder;
-  final WidgetBuilder buildInteractiveViewer;
-  final WidgetBuilder buildPageCount;
-  final WidgetBuilder buildAppBar;
-  final WidgetBuilder buildBottom;
-  final WidgetBuilder buildAutoReadControl;
-  final WidgetBuilder buildEinkControl;
-  final int Function(ReadSettingState readSetting)? resolveTotalSlots;
-  final void Function(
-    BuildContext innerContext,
-    ReadSettingState readSetting,
-    int readMode,
-  )
-  onReady;
-
+/// 阅读器主视图骨架：把背景色、护眼滤镜与各悬浮浮层拆成独立消费节点。
+///
+/// 相比旧版移除 `FutureBuilder`、`BlocProvider<ImageSizeCubit>`、
+/// `BlocListener` 及 `build` 内的 `onReady` 副作用；背景与滤镜各自独立
+/// `select`，改背景或调暗滤镜透明度不会触发图片、工具栏或页码重建。
+class ComicReadSuccessWidget extends StatelessWidget {
   const ComicReadSuccessWidget({
     super.key,
-    required this.comicId,
-    required this.from,
-    required this.epInfo,
-    required this.chapterOrder,
-    required this.buildInteractiveViewer,
-    required this.buildPageCount,
-    required this.buildAppBar,
-    required this.buildBottom,
-    required this.buildAutoReadControl,
-    required this.buildEinkControl,
-    this.resolveTotalSlots,
-    required this.onReady,
+    required this.interactiveCanvas,
+    required this.pageCount,
+    required this.appBar,
+    required this.bottom,
+    required this.autoReadControl,
+    required this.einkControl,
   });
 
-  @override
-  ConsumerState<ComicReadSuccessWidget> createState() =>
-      _ComicReadSuccessWidgetState();
-}
-
-class _ComicReadSuccessWidgetState
-    extends ConsumerState<ComicReadSuccessWidget> {
-  late final List<String> _pageKeys;
-  late final Future<Map<int, Size>> _persistedSizeFuture;
-  bool _initialPrefetchStarted = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _pageKeys = _buildPageKeys();
-    _persistedSizeFuture = ImageSizeCacheStore(
-      sourceTag: widget.from,
-      pageKeys: _pageKeys,
-    ).readIndexedSizes(pageKeys: _pageKeys, count: widget.epInfo.length);
-  }
+  final Widget interactiveCanvas;
+  final Widget pageCount;
+  final Widget appBar;
+  final Widget bottom;
+  final Widget autoReadControl;
+  final Widget einkControl;
 
   @override
   Widget build(BuildContext context) {
-    final width = context.screenWidth;
-    final readSetting = ref.watchEffectiveReadSetting();
-    return FutureBuilder<Map<int, Size>>(
-      future: _persistedSizeFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        final persistedSize = snapshot.data ?? const <int, Size>{};
-        return BlocProvider(
-          create: (_) => ImageSizeCubit.create(
-            defaultWidth: width,
-            count: widget.epInfo.length,
-            sourceTag: widget.from,
-            pageKeys: _pageKeys,
-            chapterOrder: widget.chapterOrder,
-            persistedCache: persistedSize,
-          ),
-          child: Builder(
-            builder: (innerContext) {
-              _scheduleInitialPrefetch(innerContext);
-              final cubit = innerContext.read<ReaderCubit>();
-              final readMode = readSetting.readMode;
-              final backgroundColor = readSetting.resolveReaderBackgroundColor(
-                Theme.of(innerContext).brightness,
-              );
-              final isDarkMode =
-                  Theme.of(innerContext).brightness == Brightness.dark;
-              final filterOpacityPercent = readSetting.readFilterOpacityPercent
-                  .clamp(0, 100)
-                  .toDouble();
-              final enableReaderFilter =
-                  isDarkMode &&
-                  readSetting.readFilterEnabled &&
-                  filterOpacityPercent > 0;
-
-              final totalSlots = getReadModeSlotCount(
-                imageCount: widget.epInfo.length,
-                enableDoublePage: readSetting.doublePageMode,
-                insertLeadingBlank:
-                    readSetting.doublePageMode &&
-                    readSetting.doublePageLeadingBlank,
-              );
-              final resolvedTotalSlots =
-                  widget.resolveTotalSlots?.call(readSetting) ?? totalSlots;
-              cubit.updateTotalSlots(resolvedTotalSlots);
-              widget.onReady(innerContext, readSetting, readMode);
-
-              return BlocListener<ReaderSeamlessCubit, ReaderSeamlessState>(
-                listenWhen: (previous, current) =>
-                    previous.loadedChapters.length !=
-                    current.loadedChapters.length,
-                listener: _onSeamlessChaptersChanged,
-                child: Container(
-                  color: backgroundColor,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: widget.buildInteractiveViewer(innerContext),
-                      ),
-                      if (enableReaderFilter)
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            ignoring: true,
-                            child: Container(
-                              color: Colors.black.withValues(
-                                alpha: filterOpacityPercent / 100,
-                              ),
-                            ),
-                          ),
-                        ),
-                      widget.buildPageCount(innerContext),
-                      widget.buildAppBar(innerContext),
-                      widget.buildBottom(innerContext),
-                      widget.buildAutoReadControl(innerContext),
-                      widget.buildEinkControl(innerContext),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        );
-      },
+    return Stack(
+      children: [
+        const Positioned.fill(child: _ReaderBackgroundLayer()),
+        Positioned.fill(child: interactiveCanvas),
+        const Positioned.fill(child: _ReaderFilterOverlay()),
+        pageCount,
+        appBar,
+        bottom,
+        autoReadControl,
+        einkControl,
+      ],
     );
   }
+}
 
-  // 章节就绪后在后台预解析本地图片尺寸，让列表项高度提前就位，
-  // 减少阅读过程中占位高度 → 真实高度的布局跳变。
-  void _scheduleInitialPrefetch(BuildContext innerContext) {
-    if (_initialPrefetchStarted) return;
-    _initialPrefetchStarted = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !innerContext.mounted) return;
-      final readSetting = ref.read(globalSettingNotifierProvider).readSetting;
-      unawaited(
-        prefetchChapterImageSizes(
-          imageSizeCubit: innerContext.read<ImageSizeCubit>(),
-          docs: widget.epInfo.docs,
-          comicId: widget.comicId,
-          from: widget.from,
-          chapterId: widget.epInfo.epId,
-          chapterOrder: widget.chapterOrder,
-          contentWidth: _resolveContentWidth(innerContext, readSetting),
-        ),
-      );
-    });
+class _ReaderBackgroundLayer extends ConsumerWidget {
+  const _ReaderBackgroundLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bgMode = ref.watch(
+      effectiveReadSettingProvider.select((s) => s.readerBackgroundMode),
+    );
+    final backgroundColor = ReadSettingState(readerBackgroundMode: bgMode)
+        .resolveReaderBackgroundColor(Theme.of(context).brightness);
+    return ColoredBox(color: backgroundColor);
   }
+}
 
-  // 无缝拼接加载出新章节时，同样预解析其图片尺寸。
-  void _onSeamlessChaptersChanged(
-    BuildContext context,
-    ReaderSeamlessState state,
-  ) {
-    final imageSizeCubit = context.read<ImageSizeCubit>();
-    final readSetting = ref.read(globalSettingNotifierProvider).readSetting;
-    final contentWidth = _resolveContentWidth(context, readSetting);
-    for (final chapter in state.loadedChapters) {
-      unawaited(
-        prefetchChapterImageSizes(
-          imageSizeCubit: imageSizeCubit,
-          docs: chapter.epInfo.docs,
-          comicId: widget.comicId,
-          from: widget.from,
-          chapterId: chapter.epInfo.epId,
-          chapterOrder: chapter.order,
-          contentWidth: contentWidth,
-        ),
-      );
+class _ReaderFilterOverlay extends ConsumerWidget {
+  const _ReaderFilterOverlay();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    if (!isDarkMode) {
+      return const SizedBox.shrink();
     }
-  }
-
-  double _resolveContentWidth(
-    BuildContext context,
-    ReadSettingState readSetting,
-  ) {
-    return getConstrainedImageWidth(
-      containerWidth: context.screenWidth,
-      enableSidePadding: readSetting.sidePaddingEnabled,
-      sidePaddingPercent: readSetting.sidePaddingPercent,
+    final (enabled, opacityPercent) = ref.watch(
+      effectiveReadSettingProvider.select(
+        (s) => (s.readFilterEnabled, s.readFilterOpacityPercent),
+      ),
     );
-  }
-
-  List<String> _buildPageKeys() {
-    return List<String>.generate(widget.epInfo.length, (index) {
-      if (index >= widget.epInfo.docs.length) {
-        return '${widget.comicId}|${widget.epInfo.epId}|index_$index';
-      }
-
-      final doc = widget.epInfo.docs[index];
-      final imageId = doc.id.isNotEmpty
-          ? doc.id
-          : (doc.originalName.isNotEmpty ? doc.originalName : doc.path);
-      return '${widget.comicId}|${widget.epInfo.epId}|$imageId';
-    }, growable: false);
+    final clampedOpacity = opacityPercent.clamp(0, 100).toDouble();
+    if (!enabled || clampedOpacity <= 0) {
+      return const SizedBox.shrink();
+    }
+    return IgnorePointer(
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: clampedOpacity / 100),
+      ),
+    );
   }
 }

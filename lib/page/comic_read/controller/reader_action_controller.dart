@@ -1,17 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/provider/comic_read_preference_provider.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
 
 class ReaderActionController {
   static const int _webtoonTapScrollPercent = 70;
 
   final BuildContext context;
 
-  /// 由阅读页注入，用来读有效阅读设置（全局 + 本漫覆盖）。
+  /// 由阅读页注入，用来按需读取有效阅读设置与阅读器 UI 状态。
   final WidgetRef ref;
   final ScrollController scrollController;
   final PageController pageController;
@@ -33,9 +33,9 @@ class ReaderActionController {
 
   int get _readMode => _readSetting.readMode;
 
-  int get _currentSlot => context.read<ReaderCubit>().state.currentSlot;
+  int get _currentSlot => ref.read(readerProgressProvider).currentSlot;
 
-  int get _totalSlots => context.read<ReaderCubit>().state.totalSlots;
+  int get _totalSlots => ref.read(readerTotalSlotsProvider);
 
   bool get _noAnimation => _readSetting.noAnimation;
 

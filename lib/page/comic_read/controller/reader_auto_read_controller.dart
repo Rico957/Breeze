@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 
@@ -11,11 +12,16 @@ typedef AutoReadTickCallback = void Function({double? deltaMs});
 
 /// 自动阅读控制器。
 ///
-/// 把计时器、暂停状态、配置缓存从 [State] 中抽出来，减少 UI 层的职责。
+/// 把计时器、暂停状态、配置缓存从 `State` 中抽出来，减少 UI 层的职责。
+/// 暂停状态变化通过 [onPausedChanged] 同步给 `readerUiProvider`，仅悬浮按钮重建。
 ///
 /// - 分段模式：`Timer.periodic` 按用户设定间隔跳转
 /// - 平滑模式：与 vsync 对齐的帧回调 + 真实 [deltaMs]，避免 Timer 与屏幕刷新不同步造成的抖动
 class ReaderAutoReadController {
+  ReaderAutoReadController({this.onPausedChanged});
+
+  final ValueChanged<bool>? onPausedChanged;
+
   Timer? _timer;
   bool _isPaused = false;
   bool _lastEnabled = false;
@@ -32,6 +38,12 @@ class ReaderAutoReadController {
   static const double _maxSmoothDeltaMs = 48;
 
   bool get isPaused => _isPaused;
+
+  void _setPaused(bool paused) {
+    if (_isPaused == paused) return;
+    _isPaused = paused;
+    onPausedChanged?.call(paused);
+  }
 
   /// 根据当前设置同步自动阅读状态。
   ///
@@ -69,7 +81,7 @@ class ReaderAutoReadController {
     }
 
     if (!wasEnabled) {
-      _isPaused = false;
+      _setPaused(false);
     }
 
     if (_isPaused) {
@@ -91,7 +103,7 @@ class ReaderAutoReadController {
   }) {
     _canTick = canTick;
     _onTick = onTick;
-    _isPaused = !_isPaused;
+    _setPaused(!_isPaused);
 
     if (_isPaused) {
       _stop();

@@ -1,33 +1,35 @@
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zephyr/i18n/strings.g.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/ui/ui.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
-import 'package:zephyr/i18n/strings.g.dart';
 
 class ComicReadAppBar extends ConsumerWidget {
-  final String title;
-  final ValueChanged<int> changePageIndex;
-  final bool isDesktopFullscreen;
+  final String? fallbackTitle;
   final VoidCallback? onToggleFullscreen;
 
   const ComicReadAppBar({
     super.key,
-    required this.title,
-    required this.changePageIndex,
-    this.isDesktopFullscreen = false,
+    this.fallbackTitle,
     this.onToggleFullscreen,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isMenuVisible = context.select(
-      (ReaderCubit cubit) => cubit.state.isMenuVisible,
+    // 仅监听原子 Provider：菜单显隐、桌面全屏、当前章节标题与墨水屏动画开关。
+    final isMenuVisible = ref.watch(readerMenuVisibleProvider);
+    final isDesktopFullscreen = ref.watch(readerDesktopFullscreenProvider);
+    final chapterTitle = ref.watch(
+      readerCurrentChapterProvider.select((chapter) => chapter?.epInfo.epName),
     );
+    final title = (chapterTitle != null && chapterTitle.isNotEmpty)
+        ? chapterTitle
+        : (fallbackTitle ?? '');
     // 墨水屏：工具栏滑入滑出的中间帧只会攒成残影，直接出图。
     final eInkInstant = ref.watch(
       globalSettingNotifierProvider.select(

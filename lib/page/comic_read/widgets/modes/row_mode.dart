@@ -1,34 +1,31 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/provider/comic_read_preference_provider.dart';
+import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
 import 'package:zephyr/page/comic_read/controller/reader_volume_controller.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
 import 'package:zephyr/page/comic_read/method/jump_chapter.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/dialogs/button_dialog.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_slot_builder.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_transition_style.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_utils.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
+import 'package:zephyr/provider/global_setting_provider.dart';
 import 'package:zephyr/service/download/reader_activity_gate.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
-import 'package:zephyr/i18n/strings.g.dart';
 
 class RowModeWidget extends ConsumerStatefulWidget {
-  final List<ReadModeEntry> entries;
   final String comicId;
   final PageController pageController;
-  final ScrollPhysics scrollPhysics;
   final VoidCallback? onPageDragStart;
   final String from;
   final JumpChapter jumpChapter;
   final ReaderVolumeController volumeController;
-  final bool havePrev;
-  final bool haveNext;
   final ValueChanged<int> onGlobalSlotChanged;
   final Future<void> Function()? onEdgePrevious;
   final Future<void> Function()? onEdgeNext;
@@ -37,16 +34,12 @@ class RowModeWidget extends ConsumerStatefulWidget {
 
   const RowModeWidget({
     super.key,
-    required this.entries,
     required this.comicId,
     required this.pageController,
-    this.scrollPhysics = const BouncingScrollPhysics(),
     this.onPageDragStart,
     required this.from,
     required this.jumpChapter,
     required this.volumeController,
-    required this.havePrev,
-    required this.haveNext,
     required this.onGlobalSlotChanged,
     this.onEdgePrevious,
     this.onEdgeNext,
@@ -71,21 +64,49 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final readSetting = ref.watchEffectiveReadSetting();
-    final readMode = readSetting.readMode;
-    final isDoublePage = readSetting.doublePageMode;
-    final doublePageSlots = isDoublePage
-        ? buildReadModeDoublePageSlots(
-            widget.entries,
-            insertLeadingBlank: readSetting.doublePageLeadingBlank,
-          )
-        : const <ReadModeDoublePageSlot>[];
-    final slotCount = isDoublePage
-        ? doublePageSlots.length
-        : widget.entries.length;
-    final backgroundColor = readSetting.resolveReaderBackgroundColor(
-      Theme.of(context).brightness,
+    // 仅监听横向分页排版相关的阅读设置字段。
+    final rowConfig = ref.watch(
+      effectiveReadSettingProvider.select(
+        (s) => (
+          readMode: s.readMode,
+          doublePageSeamless: s.doublePageSeamless,
+          sidePaddingEnabled: s.sidePaddingEnabled,
+          sidePaddingPercent: s.sidePaddingPercent,
+          bgMode: s.readerBackgroundMode,
+        ),
+      ),
     );
+    final isScrollLocked = ref.watch(
+      readerZoomStateProvider.select((s) => s.isScrollLocked),
+    );
+    final removeScrollBounce = ref.watch(
+      globalSettingNotifierProvider.select(
+        (state) => state.eInkSetting.shouldRemoveScrollBounce,
+      ),
+    );
+    final layout = ref.watch(readerSlotLayoutProvider);
+    final seamless = ref.read(readerSeamlessProvider.notifier);
+    final boundary = ref.watch(readerBoundaryCapabilityProvider);
+    final havePrev = seamless.isSeamlessEnabled
+        ? boundary.canLoadPrev
+        : widget.jumpChapter.havePrev;
+    final haveNext = seamless.isSeamlessEnabled
+        ? boundary.canLoadNext
+        : widget.jumpChapter.haveNext;
+
+    final scrollPhysics = isScrollLocked
+        ? const NeverScrollableScrollPhysics()
+        : removeScrollBounce
+        ? const ClampingScrollPhysics()
+        : const BouncingScrollPhysics();
+
+    final isDoublePage = layout.enableDoublePage;
+    final entries = layout.entries;
+    final doublePageSlots = layout.doublePageSlots;
+    final slotCount = layout.totalSlots;
+    final backgroundColor = ReadSettingState(
+      readerBackgroundMode: rowConfig.bgMode,
+    ).resolveReaderBackgroundColor(Theme.of(context).brightness);
     final jumpChapter = widget.jumpChapter;
     const offset = 4;
     const transitionStyle = ReadModeTransitionStyle.row;
@@ -108,7 +129,7 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
             });
             return;
           }
-          logger.d("👋 检测到在第一页尝试获取【上一话】 (Overscroll Start)");
+          logger.d('👋 检测到在第一页尝试获取【上一话】 (Overscroll Start)');
           buttonDialog(
             context,
             t.reader.jumpToChapterTitle,
@@ -129,7 +150,7 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
             });
             return;
           }
-          logger.d("🛑 检测到在最后一页尝试获取【下一话】 (Overscroll End)");
+          logger.d('🛑 检测到在最后一页尝试获取【下一话】 (Overscroll End)');
           buttonDialog(
             context,
             t.reader.jumpToChapterTitle,
@@ -148,15 +169,14 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
           final maxPixels = metrics.maxScrollExtent;
 
           if (currentPixels < 0) {
-            if (currentPixels < -context.screenWidth / offset &&
-                widget.havePrev) {
+            if (currentPixels < -context.screenWidth / offset && havePrev) {
               jumpToPrev();
             }
           }
 
           if (currentPixels > maxPixels) {
             if (currentPixels > maxPixels + context.screenWidth / offset &&
-                widget.haveNext) {
+                haveNext) {
               jumpToNext();
             }
           }
@@ -165,14 +185,14 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
         return false;
       },
       child: PageView.custom(
-        physics: widget.scrollPhysics,
-        reverse: isReverseRowReadMode(readMode),
+        physics: scrollPhysics,
+        reverse: isReverseRowReadMode(rowConfig.readMode),
         controller: widget.pageController,
         onPageChanged: (page) {
-          if (context.read<ReaderCubit>().state.isSliderRolling) {
+          if (ref.read(readerProgressProvider).isSliderRolling) {
             _pageChangedTimer?.cancel();
             _pageChangedTimer = Timer(const Duration(milliseconds: 100), () {
-              _onPageChanged(page);
+              if (mounted) _onPageChanged(page);
             });
           } else {
             _onPageChanged(page);
@@ -185,8 +205,8 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
                 final pageWidth = constraints.maxWidth;
                 final contentWidth = getConstrainedImageWidth(
                   containerWidth: pageWidth,
-                  enableSidePadding: readSetting.sidePaddingEnabled,
-                  sidePaddingPercent: readSetting.sidePaddingPercent,
+                  enableSidePadding: rowConfig.sidePaddingEnabled,
+                  sidePaddingPercent: rowConfig.sidePaddingPercent,
                 );
 
                 return buildReadModeSlot(
@@ -196,20 +216,20 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
                       ? null
                       : ReadModeSlotItem(
                           entryIndex: index,
-                          entry: widget.entries[index],
+                          entry: entries[index],
                         ),
                   doublePageSlot: isDoublePage ? doublePageSlots[index] : null,
                   axis: ReadModeAxis.row,
                   containerWidth: pageWidth,
                   contentWidth: contentWidth,
                   backgroundColor: backgroundColor,
-                  isRtl: isReverseRowReadMode(readMode),
+                  isRtl: isReverseRowReadMode(rowConfig.readMode),
                   comicId: widget.comicId,
                   from: widget.from,
                   onTransitionAction: widget.onTransitionAction,
                   transitionStyle: transitionStyle,
                   seamlessDoublePage:
-                      isDoublePage && readSetting.doublePageSeamless,
+                      isDoublePage && rowConfig.doublePageSeamless,
                 );
               },
             );
@@ -232,18 +252,17 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
 
   void _onPageChanged(int page) {
     if (widget.shouldIgnoreSlotSync?.call() ?? false) return;
-    final cubit = context.read<ReaderCubit>();
-    cubit.updateCurrentSlot(page);
+    final progressNotifier = ref.read(readerProgressProvider.notifier);
+    progressNotifier.updateCurrentSlot(page);
     widget.onGlobalSlotChanged(page);
-    if (!cubit.state.isComicRolling) {
-      final maxIndex = (cubit.state.totalSlots - 1).clamp(
-        0,
-        double.maxFinite.toInt(),
+    final progress = ref.read(readerProgressProvider);
+    if (!progress.isComicRolling) {
+      final totalSlots = ref.read(readerTotalSlotsProvider);
+      final maxIndex = (totalSlots - 1).clamp(0, double.maxFinite.toInt());
+      progressNotifier.updateSliderChanged(
+        progress.currentSlot.clamp(0, maxIndex).toDouble(),
       );
-      cubit.updateSliderChanged(
-        (cubit.state.currentSlot).clamp(0, maxIndex).toDouble(),
-      );
-      cubit.updateMenuVisible(visible: false);
+      ref.read(readerMenuVisibleProvider.notifier).setVisible(false);
       widget.volumeController.enableInterception();
     }
   }

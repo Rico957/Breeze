@@ -1,14 +1,14 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/provider/comic_read_preference_provider.dart';
-import 'package:zephyr/page/comic_read/comic_read.dart';
-import 'package:zephyr/type/enum.dart';
-import 'package:zephyr/util/context/context_extensions.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/i18n/strings.g.dart';
+import 'package:zephyr/page/comic_read/widgets/image/image_display.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
+import 'package:zephyr/type/enum.dart';
+import 'package:zephyr/util/context/context_extensions.dart';
 import 'package:zephyr/widgets/picture_bloc/bloc/picture_bloc.dart';
 import 'package:zephyr/widgets/picture_bloc/models/picture_info.dart';
 
@@ -41,14 +41,14 @@ class _ReadImageWidgetState extends ConsumerState<ReadImageWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final readSetting = ref.watchEffectiveReadSetting();
+    // 只监听背景色模式，其余阅读设置变更不会触发每一张图片的容器重建。
+    final bgMode = ref.watch(
+      effectiveReadSettingProvider.select((s) => s.readerBackgroundMode),
+    );
     final brightness = Theme.of(context).brightness;
-    final backgroundColor = readSetting.resolveReaderBackgroundColor(
-      brightness,
-    );
-    final foregroundColor = readSetting.resolveReaderForegroundColor(
-      brightness,
-    );
+    final bgHelper = ReadSettingState(readerBackgroundMode: bgMode);
+    final backgroundColor = bgHelper.resolveReaderBackgroundColor(brightness);
+    final foregroundColor = bgHelper.resolveReaderForegroundColor(brightness);
     final pictureInfoTemp = widget.pictureInfo.copyWith(
       pictureType: PictureType.page,
     );

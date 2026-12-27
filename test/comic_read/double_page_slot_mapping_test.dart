@@ -1,13 +1,13 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/page/comic_info/json/normal/normal_comic_all_info.dart';
 import 'package:zephyr/page/comic_info/method/get_plugin_detail.dart';
-import 'package:zephyr/page/comic_read/cubit/image_size_cubit.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_seamless_cubit.dart';
 import 'package:zephyr/page/comic_read/json/common_ep_info_json/common_ep_info_json.dart';
 import 'package:zephyr/page/comic_read/model/normal_comic_ep_info.dart';
+import 'package:zephyr/page/comic_read/provider/reader_providers.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 import 'package:zephyr/type/enum.dart';
 
@@ -47,6 +47,29 @@ NormalComicEpInfo _epInfo(String id, int pageCount) => NormalComicEpInfo(
   epPages: pageCount.toString(),
   docs: List<Doc>.generate(pageCount, _doc),
 );
+
+ProviderContainer _createSeamlessContainer({
+  required int chapterCount,
+  required int initialOrder,
+  ReaderImageSize? imageSizeNotifier,
+}) {
+  final config = ReaderSessionConfig(
+    comicId: 'c1',
+    initialOrder: initialOrder,
+    epsNumber: chapterCount,
+    from: 'test',
+    type: ComicEntryType.normal,
+    comicInfo: _buildComicInfo(chapterCount),
+  );
+  return ProviderContainer(
+    overrides: [
+      readerSessionConfigProvider.overrideWithValue(config),
+      readerSeamlessProvider.overrideWith(ReaderSeamless.new),
+      if (imageSizeNotifier != null)
+        readerImageSizeProvider.overrideWith(() => imageSizeNotifier),
+    ],
+  );
+}
 
 void main() {
   group('mapSlotForDoublePageToggle', () {
@@ -106,16 +129,13 @@ void main() {
     });
   });
 
-  group('ReaderSeamlessCubit.remapGlobalSlot', () {
+  group('ReaderSeamlessNotifier.remapGlobalSlot', () {
     test('单章模式：单页与双页、首页留白切换均定位到同一页面条目', () {
-      final cubit = ReaderSeamlessCubit(
-        comicId: 'c1',
-        from: 'test',
-        type: ComicEntryType.normal,
-        comicInfo: _buildComicInfo(1),
+      final container = _createSeamlessContainer(
+        chapterCount: 1,
         initialOrder: 1,
       );
-      addTearDown(cubit.close);
+      addTearDown(container.dispose);
 
       const single = ReadSettingState(
         readMode: kReadModeColumn,
@@ -132,11 +152,12 @@ void main() {
         doublePageLeadingBlank: true,
       );
 
-      cubit.bootstrap(_epInfo('ep1', 7), 1, single);
+      final seamless = container.read(readerSeamlessProvider.notifier);
+      seamless.bootstrap(_epInfo('ep1', 7), 1, single);
 
       // 单页第 3 页 (index=3) -> 无留白双页槽位 1 ([2, 3])
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 3,
           fromSetting: single,
           toSetting: doubleNoBlank,
@@ -145,7 +166,7 @@ void main() {
       );
       // 单页第 1 页 (index=1) -> 有留白双页槽位 1 ([1, 2])
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 1,
           fromSetting: single,
           toSetting: doubleWithBlank,
@@ -154,7 +175,7 @@ void main() {
       );
       // 有留白双页槽位 2 ([3, 4]) -> 无留白双页槽位 1 ([2, 3])
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 2,
           fromSetting: doubleWithBlank,
           toSetting: doubleNoBlank,
@@ -163,7 +184,7 @@ void main() {
       );
       // 无留白双页槽位 2 ([4, 5]) -> 单页槽位 4
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 2,
           fromSetting: doubleNoBlank,
           toSetting: single,
@@ -172,7 +193,7 @@ void main() {
       );
       // 纯切换阅读模式（条漫 <-> 从左到右 <-> 从右到左）保持当前槽位不变
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 2,
           fromSetting: doubleNoBlank,
           toSetting: doubleNoBlank.copyWith(readMode: kReadModeRowRtl),
@@ -182,14 +203,11 @@ void main() {
     });
 
     test('多章无缝模式：奇数页章节与衔接卡片场景准确映射槽位', () {
-      final cubit = ReaderSeamlessCubit(
-        comicId: 'c1',
-        from: 'test',
-        type: ComicEntryType.normal,
-        comicInfo: _buildComicInfo(3),
+      final container = _createSeamlessContainer(
+        chapterCount: 3,
         initialOrder: 2,
       );
-      addTearDown(cubit.close);
+      addTearDown(container.dispose);
 
       const single = ReadSettingState(
         doublePageMode: false,
@@ -206,10 +224,11 @@ void main() {
 
       // 第 2 话 5 页：单页为 [prevCard(0), p0(1), p1(2), p2(3), p3(4), p4(5), nextCard(6)]
       // 双页为 [prevCard(0), [p0,p1](1), [p2,p3](2), [p4,null](3), nextCard(4)]
-      cubit.bootstrap(_epInfo('ep2', 5), 2, single);
+      final seamless = container.read(readerSeamlessProvider.notifier);
+      seamless.bootstrap(_epInfo('ep2', 5), 2, single);
 
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 5,
           fromSetting: single,
           toSetting: doubleMode,
@@ -217,7 +236,7 @@ void main() {
         3,
       );
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 6,
           fromSetting: single,
           toSetting: doubleMode,
@@ -226,7 +245,7 @@ void main() {
       );
       // 停留在末尾衔接卡片时关闭卡片开关，回退到本章最后一个图片槽位 ([p4,null] -> 槽位 2)
       expect(
-        cubit.remapGlobalSlot(
+        seamless.remapGlobalSlot(
           currentGlobalSlot: 4,
           fromSetting: doubleMode,
           toSetting: doubleNoCard,
@@ -235,29 +254,14 @@ void main() {
       );
     });
 
-    test('estimateColumnHeightBeforeGlobalSlot 在双页模式下按半宽与行高最大值估算', () {
-      final cubit = ReaderSeamlessCubit(
-        comicId: 'c1',
-        from: 'test',
-        type: ComicEntryType.normal,
-        comicInfo: _buildComicInfo(1),
-        initialOrder: 1,
-      );
-      addTearDown(cubit.close);
-
-      const doubleMode = ReadSettingState(
-        readMode: kReadModeColumn,
-        doublePageMode: true,
-      );
-      cubit.bootstrap(_epInfo('ep1', 4), 1, doubleMode);
-
+    test('estimateColumnHeightBeforeSlot 在双页模式下按半宽与行高最大值估算', () {
       final persisted = <int, Size>{
         0: const Size(200, 400),
         1: const Size(200, 600),
         2: const Size(200, 300),
         3: const Size(200, 300),
       };
-      final sizeCubit = ImageSizeCubit.create(
+      final sizeNotifier = ReaderImageSize.withInitial(
         defaultWidth: 400,
         count: 4,
         sourceTag: 'test',
@@ -265,14 +269,28 @@ void main() {
         chapterOrder: 1,
         persistedCache: persisted,
       );
-      addTearDown(sizeCubit.close);
+      final container = _createSeamlessContainer(
+        chapterCount: 1,
+        initialOrder: 1,
+        imageSizeNotifier: sizeNotifier,
+      );
+      addTearDown(container.dispose);
 
+      const doubleMode = ReadSettingState(
+        readMode: kReadModeColumn,
+        doublePageMode: true,
+      );
+      final seamless = container.read(readerSeamlessProvider.notifier);
+      seamless.bootstrap(_epInfo('ep1', 4), 1, doubleMode);
+
+      final layout = seamless.buildLayoutForSetting(doubleMode);
+      final imageSizeState = container.read(readerImageSizeProvider);
       // contentWidth = 400 => panelWidth = 200；槽位 0 行高 = max(400, 600) = 600
-      final height = cubit.estimateColumnHeightBeforeGlobalSlot(
-        1,
-        doubleMode,
-        sizeCubit,
-        400,
+      final height = layout.estimateColumnHeightBeforeSlot(
+        targetGlobalSlot: 1,
+        contentWidth: 400,
+        getSizeValue: imageSizeState.getSizeValue,
+        defaultHeight: imageSizeState.defaultHeight,
       );
       expect(height, 600.0);
     });

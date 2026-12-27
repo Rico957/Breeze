@@ -1,30 +1,25 @@
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/provider/comic_read_preference_provider.dart';
-import 'package:zephyr/provider/local_preference_provider.dart';
 import 'package:zephyr/page/comic_read/controller/reader_volume_controller.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
 import 'package:zephyr/page/comic_read/method/webtoon_scroll_physics.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_slot_builder.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_transition_style.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_utils.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
+import 'package:zephyr/provider/local_preference_provider.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
 
 class ColumnModeWidget extends ConsumerStatefulWidget {
-  final List<ReadModeEntry> entries;
-  final bool enableDoublePage;
-  final bool isRtl;
   final String comicId;
   final ListObserverController observerController;
   final ScrollController scrollController;
   final String from;
   final ScrollPhysics? parentPhysics;
-  final bool disableScroll;
-  final bool preserveScrollPhysics;
   final ReaderVolumeController volumeController;
   final ValueChanged<bool> onUserScrollActiveChanged;
   final ValueChanged<int> onGlobalSlotChanged;
@@ -33,16 +28,11 @@ class ColumnModeWidget extends ConsumerStatefulWidget {
 
   const ColumnModeWidget({
     super.key,
-    required this.entries,
-    required this.enableDoublePage,
-    required this.isRtl,
     required this.comicId,
     required this.observerController,
     required this.scrollController,
     required this.from,
     this.parentPhysics,
-    this.disableScroll = false,
-    this.preserveScrollPhysics = false,
     required this.volumeController,
     required this.onUserScrollActiveChanged,
     required this.onGlobalSlotChanged,
@@ -55,8 +45,6 @@ class ColumnModeWidget extends ConsumerStatefulWidget {
 }
 
 class _ColumnModeWidgetState extends ConsumerState<ColumnModeWidget> {
-  bool get _isDoublePage => widget.enableDoublePage;
-
   @override
   void dispose() {
     widget.onUserScrollActiveChanged(false);
@@ -70,6 +58,26 @@ class _ColumnModeWidgetState extends ConsumerState<ColumnModeWidget> {
         (state) => (state.webtoon.limitEnabled, state.webtoon.speedPercent),
       ),
     );
+    // 仅监听条漫容器自身排版相关的阅读设置字段。
+    final columnConfig = ref.watch(
+      effectiveReadSettingProvider.select(
+        (s) => (
+          comicReadTopContainer: s.comicReadTopContainer,
+          bgMode: s.readerBackgroundMode,
+          sidePaddingEnabled: s.sidePaddingEnabled,
+          sidePaddingPercent: s.sidePaddingPercent,
+          isRtl: isReverseRowReadMode(s.readMode),
+          preserveScrollPhysics:
+              s.zoomedContinuousScroll && isColumnReadMode(s.readMode),
+        ),
+      ),
+    );
+    final disableScroll = ref.watch(
+      readerZoomStateProvider.select((s) => s.isScrollLocked),
+    );
+    // 直接消费已预计算的槽位布局，无需在 build 内重算 doublePageSlots。
+    final layout = ref.watch(readerSlotLayoutProvider);
+
     final rawBasePhysics = widget.parentPhysics != null
         ? widget.parentPhysics!.applyTo(const AlwaysScrollableScrollPhysics())
         : const AlwaysScrollableScrollPhysics();
@@ -81,23 +89,25 @@ class _ColumnModeWidgetState extends ConsumerState<ColumnModeWidget> {
         : rawBasePhysics;
     // 锁定时仍挂父级物理：列表自身不接手势，但手工 drag 进来的
     // 滚动需要父级的边界回弹和松手惯性。
-    final physics = !widget.disableScroll
+    final physics = !disableScroll
         ? basePhysics
-        : widget.preserveScrollPhysics
+        : columnConfig.preserveScrollPhysics
         ? NeverScrollableScrollPhysics(parent: basePhysics)
         : const NeverScrollableScrollPhysics();
 
+    final isDoublePage = layout.enableDoublePage;
+    final entries = layout.entries;
+    final doublePageSlots = layout.doublePageSlots;
+    final slotCount = layout.totalSlots;
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final hideTop = !ref.watchEffectiveReadSetting().comicReadTopContainer;
+        final hideTop = !columnConfig.comicReadTopContainer;
         final padding = MediaQuery.paddingOf(context);
         final viewPadding = MediaQuery.viewPaddingOf(context);
-        final readSetting = ref.watchEffectiveReadSetting();
-        final backgroundColor = readSetting.resolveReaderBackgroundColor(
-          Theme.of(context).brightness,
-        );
-        final sidePaddingEnabled = readSetting.sidePaddingEnabled;
-        final sidePaddingPercent = readSetting.sidePaddingPercent;
+        final backgroundColor = ReadSettingState(
+          readerBackgroundMode: columnConfig.bgMode,
+        ).resolveReaderBackgroundColor(Theme.of(context).brightness);
         final topInset = padding.top > 0 ? padding.top : viewPadding.top;
         final bottomInset = padding.bottom > 0
             ? padding.bottom
@@ -109,18 +119,9 @@ class _ColumnModeWidgetState extends ConsumerState<ColumnModeWidget> {
         final containerWidth = constraints.maxWidth;
         final contentWidth = getConstrainedImageWidth(
           containerWidth: containerWidth,
-          enableSidePadding: sidePaddingEnabled,
-          sidePaddingPercent: sidePaddingPercent,
+          enableSidePadding: columnConfig.sidePaddingEnabled,
+          sidePaddingPercent: columnConfig.sidePaddingPercent,
         );
-        final doublePageSlots = _isDoublePage
-            ? buildReadModeDoublePageSlots(
-                widget.entries,
-                insertLeadingBlank: readSetting.doublePageLeadingBlank,
-              )
-            : const <ReadModeDoublePageSlot>[];
-        final slotCount = _isDoublePage
-            ? doublePageSlots.length
-            : widget.entries.length;
 
         const transitionStyle = ReadModeTransitionStyle.column;
 
@@ -131,18 +132,15 @@ class _ColumnModeWidgetState extends ConsumerState<ColumnModeWidget> {
           itemBuilder: (ctx, index) => buildReadModeSlot(
             context: ctx,
             slotIndex: index,
-            singleItem: _isDoublePage
+            singleItem: isDoublePage
                 ? null
-                : ReadModeSlotItem(
-                    entryIndex: index,
-                    entry: widget.entries[index],
-                  ),
-            doublePageSlot: _isDoublePage ? doublePageSlots[index] : null,
+                : ReadModeSlotItem(entryIndex: index, entry: entries[index]),
+            doublePageSlot: isDoublePage ? doublePageSlots[index] : null,
             axis: ReadModeAxis.column,
             containerWidth: containerWidth,
             contentWidth: contentWidth,
             backgroundColor: backgroundColor,
-            isRtl: widget.isRtl,
+            isRtl: columnConfig.isRtl,
             comicId: widget.comicId,
             from: widget.from,
             onTransitionAction: widget.onTransitionAction,
@@ -181,13 +179,16 @@ class _ColumnModeWidgetState extends ConsumerState<ColumnModeWidget> {
               final clampedPageIndex = middleValue.clamp(0, slotCount - 1);
               widget.onGlobalSlotChanged(clampedPageIndex);
 
-              final cubit = context.read<ReaderCubit>();
-              if (cubit.state.currentSlot != clampedPageIndex) {
-                cubit.updateCurrentSlot(clampedPageIndex);
+              final progressNotifier = ref.read(
+                readerProgressProvider.notifier,
+              );
+              if (ref.read(readerProgressProvider).currentSlot !=
+                  clampedPageIndex) {
+                progressNotifier.updateCurrentSlot(clampedPageIndex);
               }
 
-              if (cubit.state.isMenuVisible) {
-                cubit.updateMenuVisible(visible: false);
+              if (ref.read(readerMenuVisibleProvider)) {
+                ref.read(readerMenuVisibleProvider.notifier).setVisible(false);
                 widget.volumeController.enableInterception();
               }
             },

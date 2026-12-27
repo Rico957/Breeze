@@ -2,24 +2,24 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:auto_route/auto_route.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:uuid/uuid.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zephyr/cubit/string_select.dart';
-import 'package:zephyr/provider/global_setting_provider.dart';
-import 'package:zephyr/page/comic_info/comic_info.dart';
-import 'package:zephyr/page/download/adapters/download_chapter_adapter.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
-import 'package:zephyr/page/comic_read/method/jump_chapter.dart';
-import 'package:zephyr/page/comic_read/widgets/dialogs/button_dialog.dart';
-import 'package:zephyr/page/comic_read/widgets/settings/reader_settings_sheet.dart';
-import 'package:zephyr/type/enum.dart';
-import 'package:zephyr/ui/ui.dart';
-import 'package:zephyr/util/context/context_extensions.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 import 'package:zephyr/config/router/router.dart';
 import 'package:zephyr/config/router/router.gr.dart';
 import 'package:zephyr/i18n/strings.g.dart';
+import 'package:zephyr/page/comic_info/comic_info.dart';
+import 'package:zephyr/page/comic_read/method/jump_chapter.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
+import 'package:zephyr/page/comic_read/provider/reader_session_config.dart';
+import 'package:zephyr/page/comic_read/widgets/dialogs/button_dialog.dart';
+import 'package:zephyr/page/comic_read/widgets/settings/reader_settings_sheet.dart';
+import 'package:zephyr/page/download/adapters/download_chapter_adapter.dart';
+import 'package:zephyr/provider/global_setting_provider.dart';
+import 'package:zephyr/type/enum.dart';
+import 'package:zephyr/ui/ui.dart';
+import 'package:zephyr/util/context/context_extensions.dart';
 
 class BottomWidget extends ConsumerStatefulWidget {
   final ComicEntryType type;
@@ -93,9 +93,9 @@ class _BottomWidgetState extends ConsumerState<BottomWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final isMenuVisible = context.select(
-      (ReaderCubit cubit) => cubit.state.isMenuVisible,
-    );
+    final isMenuVisible = ref.watch(readerMenuVisibleProvider);
+    // 监听当前章节序号变化，确保上下章按钮可用态随无缝切换及时刷新。
+    ref.watch(readerCurrentChapterProvider.select((chapter) => chapter?.order));
     // 墨水屏：控制条滑动的中间帧只会攒成残影，直接出图。
     final animationDuration =
         ref.watch(
@@ -315,6 +315,10 @@ class _BottomWidgetState extends ConsumerState<BottomWidget> {
         return;
       }
       final chapter = const DownloadChapterAdapter().fromChapterRef(result);
+      final selectCubit =
+          ref.read(readerSessionConfigProvider)?.stringSelectCubit ??
+          jumpChapter.stringSelectCubit;
+      if (selectCubit == null) return;
       router.replace(
         ComicReadRoute(
           key: Key(Uuid().v4()),
@@ -329,7 +333,7 @@ class _BottomWidgetState extends ConsumerState<BottomWidget> {
           chapterExtern: Map<String, dynamic>.from(chapter.extern),
           epsNumber: widget.epsNumber,
           from: widget.from,
-          stringSelectCubit: context.read<StringSelectCubit>(),
+          stringSelectCubit: selectCubit,
         ),
       );
     }

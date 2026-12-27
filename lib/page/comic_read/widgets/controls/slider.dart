@@ -1,18 +1,18 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
 import 'package:zephyr/config/global/global_setting.dart';
-import 'package:zephyr/provider/comic_read_preference_provider.dart';
-import 'package:zephyr/main.dart';
-import 'package:zephyr/page/comic_read/cubit/image_size_cubit.dart';
 import 'package:zephyr/i18n/strings.g.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/main.dart';
+import 'package:zephyr/page/comic_read/provider/reader_image_size_provider.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
+import 'package:zephyr/provider/comic_read_preference_provider.dart';
 import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
 
@@ -160,11 +160,25 @@ class _SliderWidgetState extends ConsumerState<SliderWidget> {
             enableSidePadding: readSetting.sidePaddingEnabled,
             sidePaddingPercent: readSetting.sidePaddingPercent,
           );
-          roughOffset = getOffset(
-            context,
-            targetGlobalSlot,
-            imageWidth: contentWidth,
-          );
+          final layout = ref.read(readerSlotLayoutProvider);
+          final imageSizeNotifier = ref.read(readerImageSizeProvider.notifier);
+          if (!layout.isEmpty) {
+            roughOffset =
+                layout.estimateColumnHeightBeforeSlot(
+                  targetGlobalSlot: targetGlobalSlot,
+                  contentWidth: contentWidth,
+                  getSizeValue: imageSizeNotifier.getSizeValue,
+                  defaultHeight: imageSizeNotifier.defaultHeight,
+                ) +
+                getReaderTopOffset(context);
+          } else {
+            roughOffset = getOffset(
+              context,
+              ref,
+              targetGlobalSlot,
+              imageWidth: contentWidth,
+            );
+          }
         }
         final maxScrollExtent = scrollController.position.maxScrollExtent;
         scrollController.jumpTo(roughOffset.clamp(0.0, maxScrollExtent));
@@ -220,38 +234,70 @@ class _SliderContents extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.calm;
-    final cubit = context.read<ReaderCubit>();
-    final totalSlots = context.select(
-      (ReaderCubit cubit) => cubit.state.totalSlots,
+    final progressNotifier = ref.read(readerProgressProvider.notifier);
+    // 仅监听滑杆自身渲染真正依赖的派生/原子状态。
+    final totalSlots = ref.watch(readerTotalSlotsProvider);
+    final sliderValue = ref.watch(
+      readerProgressProvider.select((state) => state.sliderValue),
     );
-    // 只订阅有效 readMode：RTL 翻转只跟它有关，需同时监听全局与本漫覆盖。
-    final effectiveReadMode = ref.watchEffectiveReadMode();
-    final isRtl = isReverseRowReadMode(effectiveReadMode);
-    final sliderValue = context.select(
-      (ReaderCubit cubit) => cubit.state.sliderValue,
+    final (readMode, doublePageMode, doublePageLeadingBlank) = ref.watch(
+      effectiveReadSettingProvider.select(
+        (s) => (s.readMode, s.doublePageMode, s.doublePageLeadingBlank),
+      ),
     );
+    final chapterRange = ref.watch(readerChapterSlotRangeProvider);
+    final seamless = ref.read(readerSeamlessProvider.notifier);
+    final seamlessEnabled = seamless.isSeamlessEnabled;
+
+    final isRtl = isReverseRowReadMode(readMode);
     final globalMaxValue = totalSlots > 0 ? totalSlots.toDouble() - 1 : 0;
     final safeGlobalSliderValue = sliderValue
         .clamp(0.0, globalMaxValue)
         .toDouble();
+
     final currentChapterSlotCount =
-        configuration.getCurrentChapterSlotCount?.call() ?? totalSlots;
+        configuration.getCurrentChapterSlotCount?.call() ??
+        (seamlessEnabled && chapterRange.slotCount > 0
+            ? chapterRange.slotCount
+            : totalSlots);
     final localMaxValue = currentChapterSlotCount > 0
         ? currentChapterSlotCount.toDouble() - 1
         : 0.0;
-    final mappedLocalSliderValue =
-        configuration.mapGlobalToLocalSlot?.call(
-          safeGlobalSliderValue.round(),
-        ) ??
-        safeGlobalSliderValue.round();
+
+    int mapGlobalToLocal(int globalSlot) {
+      if (configuration.mapGlobalToLocalSlot != null) {
+        return configuration.mapGlobalToLocalSlot!(globalSlot);
+      }
+      if (!seamlessEnabled || chapterRange.slotCount <= 0) return globalSlot;
+      final maxLocal = (chapterRange.slotCount - 1).clamp(0, 999999);
+      return (globalSlot - chapterRange.startSlot).clamp(0, maxLocal);
+    }
+
+    int mapLocalToGlobal(int localSlot) {
+      if (configuration.mapLocalToGlobalSlot != null) {
+        return configuration.mapLocalToGlobalSlot!(localSlot);
+      }
+      if (!seamlessEnabled || chapterRange.slotCount <= 0) return localSlot;
+      final maxLocal = (chapterRange.slotCount - 1).clamp(0, 999999);
+      return chapterRange.startSlot + localSlot.clamp(0, maxLocal);
+    }
+
+    bool checkTransitionSlot(int globalSlot) {
+      if (configuration.isTransitionSlot != null) {
+        return configuration.isTransitionSlot!(globalSlot);
+      }
+      if (!seamlessEnabled) return false;
+      return ref.read(readerSlotLayoutProvider).isTransitionSlot(globalSlot);
+    }
+
+    final mappedLocalSliderValue = mapGlobalToLocal(
+      safeGlobalSliderValue.round(),
+    );
     final safeSliderValue = mappedLocalSliderValue.toDouble().clamp(
       0.0,
       localMaxValue,
     );
 
-    final effective = ref.watchEffectiveReadSetting();
-    final doublePageMode = effective.doublePageMode;
-    final doublePageLeadingBlank = effective.doublePageLeadingBlank;
     final insertLeadingBlank = doublePageMode && doublePageLeadingBlank;
     final sliderDisplayPage = getDisplayPageNumber(
       slotIndex: safeSliderValue.round(),
@@ -259,8 +305,7 @@ class _SliderContents extends ConsumerWidget {
       insertLeadingBlank: insertLeadingBlank,
     );
     final currentGlobalSlot = safeGlobalSliderValue.round();
-    final isCurrentTransitionSlot =
-        configuration.isTransitionSlot?.call(currentGlobalSlot) ?? false;
+    final isCurrentTransitionSlot = checkTransitionSlot(currentGlobalSlot);
     final effectiveTransitionLabel = configuration.transitionLabel.isEmpty
         ? t.reader.chapterTransition
         : configuration.transitionLabel;
@@ -271,7 +316,7 @@ class _SliderContents extends ConsumerWidget {
     if (safeGlobalSliderValue != sliderValue) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!owner.mounted) return;
-        cubit.updateSliderChanged(safeGlobalSliderValue);
+        progressNotifier.updateSliderChanged(safeGlobalSliderValue);
       });
     }
 
@@ -288,39 +333,38 @@ class _SliderContents extends ConsumerWidget {
       onChanged: (double newValue) {
         final clampedLocalValue = newValue.clamp(0.0, localMaxValue);
         final currentStep = clampedLocalValue.round();
-        final targetGlobalSlot =
-            configuration.mapLocalToGlobalSlot?.call(currentStep) ??
-            currentStep;
+        final targetGlobalSlot = mapLocalToGlobal(currentStep);
         final targetGlobalValue = targetGlobalSlot.toDouble();
         if (owner._lastHapticStep != currentStep) {
           HapticFeedback.selectionClick();
           owner._lastHapticStep = currentStep;
         }
         if (sliderValue != targetGlobalValue) {
-          cubit.updateSliderChanged(targetGlobalValue);
+          progressNotifier.updateSliderChanged(targetGlobalValue);
         }
-        cubit.updateIsComicRolling(true);
+        progressNotifier.updateIsComicRolling(true);
         owner._sliderIsRollingTimer?.cancel();
         final displayPage = getDisplayPageNumber(
           slotIndex: currentStep,
           enableDoublePage: doublePageMode,
           insertLeadingBlank: insertLeadingBlank,
         );
-        final toastMessage =
-            configuration.isTransitionSlot?.call(targetGlobalSlot) ?? false
+        final toastMessage = checkTransitionSlot(targetGlobalSlot)
             ? effectiveTransitionLabel
             : displayPage.toString();
         owner._showOverlayToast(toastMessage);
         owner._sliderIsRollingTimer = Timer(
           const Duration(milliseconds: 300),
           () {
-            cubit.updateSliderRolling(true);
-            cubit.updateIsComicRolling(true);
+            if (!owner.mounted) return;
+            progressNotifier.updateSliderRolling(true);
+            progressNotifier.updateIsComicRolling(true);
             owner._comicRollingTimer = Timer(
               const Duration(milliseconds: 350),
               () {
-                cubit.updateSliderRolling(false);
-                cubit.updateIsComicRolling(false);
+                if (!owner.mounted) return;
+                progressNotifier.updateSliderRolling(false);
+                progressNotifier.updateIsComicRolling(false);
                 owner._overlayEntry?.remove();
                 owner._overlayEntry = null;
               },
@@ -369,14 +413,18 @@ class _SliderContents extends ConsumerWidget {
   }
 }
 
-double getOffset(BuildContext context, int index, {double? imageWidth}) {
-  final sizeCubit = context.read<ImageSizeCubit>();
-
+double getOffset(
+  BuildContext context,
+  WidgetRef ref,
+  int index, {
+  double? imageWidth,
+}) {
+  final imageSizeState = ref.read(readerImageSizeProvider);
   final targetListIndex = index;
 
   double targetItemStartY = 0;
   for (int i = 0; i < targetListIndex; i++) {
-    final cachedSize = sizeCubit.state.getSizeValue(i);
+    final cachedSize = imageSizeState.getSizeValue(i);
     if (imageWidth != null &&
         cachedSize.width > 0 &&
         cachedSize.height > 0 &&

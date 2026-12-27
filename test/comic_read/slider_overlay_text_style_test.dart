@@ -1,9 +1,9 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/controls/slider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 
@@ -12,26 +12,28 @@ import '../support/global_setting_test_helper.dart';
 void main() {
   testWidgets('进度条数字浮层不继承 MaterialApp 兜底文字样式', (tester) async {
     final globalStore = resetGlobalSettingForTest();
-    final readerCubit = ReaderCubit()
-      ..updateTotalSlots(10)
-      ..updateCurrentSlot(2);
     final pageController = PageController();
     addTearDown(pageController.dispose);
 
     await tester.pumpWidget(
       ProviderScope(
-        child: MultiBlocProvider(
-          providers: [BlocProvider.value(value: readerCubit)],
-          child: MaterialApp(
-            home: Scaffold(
-              body: Row(
-                children: [
-                  SliderWidget(
-                    observerController: ListObserverController(),
-                    pageController: pageController,
-                  ),
-                ],
-              ),
+        overrides: [
+          readerTotalSlotsProvider.overrideWithValue(10),
+          readerProgressProvider.overrideWith(
+            () => ReaderProgress(
+              const ReaderProgressState(currentSlot: 2, sliderValue: 2),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Row(
+              children: [
+                SliderWidget(
+                  observerController: ListObserverController(),
+                  pageController: pageController,
+                ),
+              ],
             ),
           ),
         ),

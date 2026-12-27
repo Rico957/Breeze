@@ -85,3 +85,70 @@ abstract class _$ComicReadPreferenceNotifier
     return element.handleCreate(ref, build);
   }
 }
+
+/// 当前阅读页有效阅读设置（全局 + 本漫覆盖合并结果）。
+///
+/// 仅订阅 `globalSettingNotifierProvider` 的 `readSetting` 子字段与
+/// `comicReadPreferenceNotifierProvider` 的 `override` 字段，避免主题、书架、同步等
+/// 无关全局设置变化时触发重算或导致阅读页重建；同时把 `resolveEffective` 合并结果
+/// 缓存为单个 Provider，供各子组件按需 `select` 自己关心的字段。
+
+@ProviderFor(effectiveReadSetting)
+final effectiveReadSettingProvider = EffectiveReadSettingProvider._();
+
+/// 当前阅读页有效阅读设置（全局 + 本漫覆盖合并结果）。
+///
+/// 仅订阅 `globalSettingNotifierProvider` 的 `readSetting` 子字段与
+/// `comicReadPreferenceNotifierProvider` 的 `override` 字段，避免主题、书架、同步等
+/// 无关全局设置变化时触发重算或导致阅读页重建；同时把 `resolveEffective` 合并结果
+/// 缓存为单个 Provider，供各子组件按需 `select` 自己关心的字段。
+
+final class EffectiveReadSettingProvider
+    extends
+        $FunctionalProvider<
+          ReadSettingState,
+          ReadSettingState,
+          ReadSettingState
+        >
+    with $Provider<ReadSettingState> {
+  /// 当前阅读页有效阅读设置（全局 + 本漫覆盖合并结果）。
+  ///
+  /// 仅订阅 `globalSettingNotifierProvider` 的 `readSetting` 子字段与
+  /// `comicReadPreferenceNotifierProvider` 的 `override` 字段，避免主题、书架、同步等
+  /// 无关全局设置变化时触发重算或导致阅读页重建；同时把 `resolveEffective` 合并结果
+  /// 缓存为单个 Provider，供各子组件按需 `select` 自己关心的字段。
+  EffectiveReadSettingProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'effectiveReadSettingProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$effectiveReadSettingHash();
+
+  @$internal
+  @override
+  $ProviderElement<ReadSettingState> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  ReadSettingState create(Ref ref) {
+    return effectiveReadSetting(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ReadSettingState value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ReadSettingState>(value),
+    );
+  }
+}
+
+String _$effectiveReadSettingHash() =>
+    r'10c45ca052b7d09d8fd3cd32e0572388d82699a2';

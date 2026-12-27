@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:zephyr/page/comic_read/cubit/image_size_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_image_size_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_image_builder.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_transition_style.dart';
@@ -55,8 +55,7 @@ Widget buildReadModeSlot({
     }
 
     if (axis == ReadModeAxis.column) {
-      return _buildColumnSingleImage(
-        context: context,
+      return _ColumnSingleImageSlot(
         slotIndex: slotIndex,
         item: singleItem,
         containerWidth: containerWidth,
@@ -97,8 +96,7 @@ Widget buildReadModeSlot({
   }
 
   if (axis == ReadModeAxis.column) {
-    return _buildColumnDoublePageImage(
-      context: context,
+    return _ColumnDoublePageImageSlot(
       slot: slot,
       slotIndex: slotIndex,
       containerWidth: containerWidth,
@@ -124,49 +122,57 @@ Widget buildReadModeSlot({
   );
 }
 
-Widget _buildColumnSingleImage({
-  required BuildContext context,
-  required int slotIndex,
-  required ReadModeSlotItem item,
-  required double containerWidth,
-  required double contentWidth,
-  required Color backgroundColor,
-  required String comicId,
-  required String from,
-}) {
-  final entry = item.entry;
-  final cacheIndex = _resolveImageCacheIndex(entry, item.entryIndex);
+/// 条漫单页槽位：只监听本槽位 `cacheIndex` 对应的缓存尺寸。
+class _ColumnSingleImageSlot extends ConsumerWidget {
+  const _ColumnSingleImageSlot({
+    required this.slotIndex,
+    required this.item,
+    required this.containerWidth,
+    required this.contentWidth,
+    required this.backgroundColor,
+    required this.comicId,
+    required this.from,
+  });
 
-  return BlocSelector<ImageSizeCubit, ImageSizeState, Size>(
-    selector: (state) => state.getSizeValue(cacheIndex),
-    builder: (context, cachedSize) {
-      final finalHeight = _resolveDisplayHeight(
-        cachedSize: cachedSize,
-        targetWidth: contentWidth,
-      );
+  final int slotIndex;
+  final ReadModeSlotItem item;
+  final double containerWidth;
+  final double contentWidth;
+  final Color backgroundColor;
+  final String comicId;
+  final String from;
 
-      return Container(
-        color: backgroundColor,
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final entry = item.entry;
+    final cacheIndex = _resolveImageCacheIndex(entry, item.entryIndex);
+    final cachedSize = ref.watch(readerSlotImageSizeProvider(cacheIndex));
+    final finalHeight = _resolveDisplayHeight(
+      cachedSize: cachedSize,
+      targetWidth: contentWidth,
+    );
+
+    return Container(
+      color: backgroundColor,
+      height: finalHeight,
+      width: containerWidth,
+      alignment: Alignment.center,
+      child: SizedBox(
+        width: contentWidth,
         height: finalHeight,
-        width: containerWidth,
-        alignment: Alignment.center,
-        child: SizedBox(
-          width: contentWidth,
-          height: finalHeight,
-          child: buildReadModeImage(
-            context: context,
-            entry: entry,
-            comicId: comicId,
-            from: from,
-            slotIndex: slotIndex,
-            cacheIndex: cacheIndex,
-            displayNumber: (entry.chapterPageIndex ?? 0) + 1,
-            isColumn: true,
-          ),
+        child: buildReadModeImage(
+          context: context,
+          entry: entry,
+          comicId: comicId,
+          from: from,
+          slotIndex: slotIndex,
+          cacheIndex: cacheIndex,
+          displayNumber: (entry.chapterPageIndex ?? 0) + 1,
+          isColumn: true,
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 Widget _buildRowSingleImage({
@@ -201,111 +207,114 @@ Widget _buildRowSingleImage({
   );
 }
 
-Widget _buildColumnDoublePageImage({
-  required BuildContext context,
-  required ReadModeDoublePageSlot slot,
-  required int slotIndex,
-  required double containerWidth,
-  required double contentWidth,
-  required Color backgroundColor,
-  required bool isRtl,
-  required String comicId,
-  required String from,
-}) {
-  final left = slot.left;
-  final right = slot.right;
-  if (left == null && right == null) return const SizedBox.shrink();
+/// 条漫双页槽位：只监听左右两张图各自的缓存尺寸。
+class _ColumnDoublePageImageSlot extends ConsumerWidget {
+  const _ColumnDoublePageImageSlot({
+    required this.slot,
+    required this.slotIndex,
+    required this.containerWidth,
+    required this.contentWidth,
+    required this.backgroundColor,
+    required this.isRtl,
+    required this.comicId,
+    required this.from,
+  });
 
-  final panelWidth = (contentWidth / 2).clamp(1.0, contentWidth);
+  final ReadModeDoublePageSlot slot;
+  final int slotIndex;
+  final double containerWidth;
+  final double contentWidth;
+  final Color backgroundColor;
+  final bool isRtl;
+  final String comicId;
+  final String from;
 
-  return BlocSelector<ImageSizeCubit, ImageSizeState, (Size, Size)>(
-    selector: (state) => (
-      left != null
-          ? state.getSizeValue(
-              _resolveImageCacheIndex(left.entry, left.entryIndex),
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final left = slot.left;
+    final right = slot.right;
+    if (left == null && right == null) return const SizedBox.shrink();
+
+    final panelWidth = (contentWidth / 2).clamp(1.0, contentWidth);
+    final leftCacheIndex = left != null
+        ? _resolveImageCacheIndex(left.entry, left.entryIndex)
+        : null;
+    final rightCacheIndex = right != null
+        ? _resolveImageCacheIndex(right.entry, right.entryIndex)
+        : null;
+
+    final pairSize = ref.watch(
+      readerDoubleSlotImageSizeProvider(
+        leftCacheIndex: leftCacheIndex,
+        rightCacheIndex: rightCacheIndex,
+      ),
+    );
+
+    final leftHeight = left != null
+        ? _resolveDisplayHeight(
+            cachedSize: pairSize.$1,
+            targetWidth: panelWidth,
+          )
+        : 0.0;
+    final rightHeight = right != null
+        ? _resolveDisplayHeight(
+            cachedSize: pairSize.$2,
+            targetWidth: panelWidth,
+          )
+        : 0.0;
+    final rowHeight = math
+        .max(leftHeight, rightHeight)
+        .clamp(1.0, double.infinity);
+
+    final leftChild = SizedBox(
+      width: panelWidth,
+      height: rowHeight,
+      child: left != null
+          ? buildReadModeImage(
+              context: context,
+              entry: left.entry,
+              comicId: comicId,
+              from: from,
+              slotIndex: slotIndex,
+              cacheIndex: leftCacheIndex!,
+              displayNumber: (left.entry.chapterPageIndex ?? 0) + 1,
+              isColumn: true,
             )
-          : const Size(0, 0),
-      right != null
-          ? state.getSizeValue(
-              _resolveImageCacheIndex(right.entry, right.entryIndex),
+          : const SizedBox.shrink(),
+    );
+    final rightChild = SizedBox(
+      width: panelWidth,
+      height: rowHeight,
+      child: right != null
+          ? buildReadModeImage(
+              context: context,
+              entry: right.entry,
+              comicId: comicId,
+              from: from,
+              slotIndex: slotIndex,
+              cacheIndex: rightCacheIndex!,
+              displayNumber: (right.entry.chapterPageIndex ?? 0) + 1,
+              isColumn: true,
             )
-          : const Size(0, 0),
-    ),
-    builder: (context, pairSize) {
-      final leftHeight = left != null
-          ? _resolveDisplayHeight(
-              cachedSize: pairSize.$1,
-              targetWidth: panelWidth,
-            )
-          : 0.0;
-      final rightHeight = right != null
-          ? _resolveDisplayHeight(
-              cachedSize: pairSize.$2,
-              targetWidth: panelWidth,
-            )
-          : 0.0;
-      final rowHeight = math
-          .max(leftHeight, rightHeight)
-          .clamp(1.0, double.infinity);
+          : const SizedBox.shrink(),
+    );
 
-      final leftChild = SizedBox(
-        width: panelWidth,
-        height: rowHeight,
-        child: left != null
-            ? buildReadModeImage(
-                context: context,
-                entry: left.entry,
-                comicId: comicId,
-                from: from,
-                slotIndex: slotIndex,
-                cacheIndex: _resolveImageCacheIndex(
-                  left.entry,
-                  left.entryIndex,
-                ),
-                displayNumber: (left.entry.chapterPageIndex ?? 0) + 1,
-                isColumn: true,
-              )
-            : const SizedBox.shrink(),
-      );
-      final rightChild = SizedBox(
-        width: panelWidth,
-        height: rowHeight,
-        child: right != null
-            ? buildReadModeImage(
-                context: context,
-                entry: right.entry,
-                comicId: comicId,
-                from: from,
-                slotIndex: slotIndex,
-                cacheIndex: _resolveImageCacheIndex(
-                  right.entry,
-                  right.entryIndex,
-                ),
-                displayNumber: (right.entry.chapterPageIndex ?? 0) + 1,
-                isColumn: true,
-              )
-            : const SizedBox.shrink(),
-      );
+    final children = isRtl ? [rightChild, leftChild] : [leftChild, rightChild];
 
-      final children = isRtl
-          ? [rightChild, leftChild]
-          : [leftChild, rightChild];
-
-      return Container(
-        color: backgroundColor,
-        width: containerWidth,
-        height: rowHeight,
-        alignment: Alignment.center,
-        child: SizedBox(
-          width: contentWidth,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: children,
-          ),
+    return Container(
+      color: backgroundColor,
+      width: containerWidth,
+      height: rowHeight,
+      alignment: Alignment.center,
+      child: SizedBox(
+        width: contentWidth,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 Widget _buildRowDoublePageImage({

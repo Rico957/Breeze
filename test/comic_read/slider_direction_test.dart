@@ -1,32 +1,34 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scrollview_observer/scrollview_observer.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/controls/slider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
 
 import '../support/global_setting_test_helper.dart';
 
-/// 直接写内存里的全局设置，不走落盘路径（组件测试不需要真实 IO）。
 Widget _harness({
-  required ReaderCubit readerCubit,
+  required ReaderProgressState initialProgress,
   required PageController pageController,
 }) {
   return ProviderScope(
-    child: MultiBlocProvider(
-      providers: [BlocProvider.value(value: readerCubit)],
-      child: MaterialApp(
-        home: Scaffold(
-          body: Row(
-            children: [
-              SliderWidget(
-                observerController: ListObserverController(),
-                pageController: pageController,
-              ),
-            ],
-          ),
+    overrides: [
+      readerTotalSlotsProvider.overrideWithValue(10),
+      readerProgressProvider.overrideWith(
+        () => ReaderProgress(initialProgress),
+      ),
+    ],
+    child: MaterialApp(
+      home: Scaffold(
+        body: Row(
+          children: [
+            SliderWidget(
+              observerController: ListObserverController(),
+              pageController: pageController,
+            ),
+          ],
         ),
       ),
     ),
@@ -55,14 +57,17 @@ Future<void> _pumpWithReadMode(WidgetTester tester, int readMode) async {
       readSetting: current.readSetting.copyWith(readMode: readMode),
     ),
   );
-  final readerCubit = ReaderCubit()
-    ..updateTotalSlots(10)
-    ..updateCurrentSlot(2);
   final pageController = PageController();
   addTearDown(pageController.dispose);
 
   await tester.pumpWidget(
-    _harness(readerCubit: readerCubit, pageController: pageController),
+    _harness(
+      initialProgress: const ReaderProgressState(
+        currentSlot: 2,
+        sliderValue: 2,
+      ),
+      pageController: pageController,
+    ),
   );
   await tester.pumpAndSettle();
 }

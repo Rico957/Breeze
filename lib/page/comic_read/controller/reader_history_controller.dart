@@ -1,19 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/cubit/string_select.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_cubit.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_seamless_cubit.dart';
 import 'package:zephyr/page/comic_read/model/normal_comic_ep_info.dart';
-import 'package:zephyr/service/reader/reader_history_service.dart';
+import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
+import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/layout/read_layout.dart';
+import 'package:zephyr/service/reader/reader_history_service.dart';
 
 /// 阅读器历史记录控制器。
 ///
 /// 封装历史服务调用、状态文本同步与历史位置恢复。
-/// 所有 ObjectBox 与 worker isolate 副作用均已下沉到 [ReaderHistoryService]。
+/// 所有数据库与 worker isolate 副作用均已下沉到 [ReaderHistoryService]。
 class ReaderHistoryController {
   ReaderHistoryController({
     required this.comicId,
@@ -33,7 +33,7 @@ class ReaderHistoryController {
   final int order;
   final String from;
   final dynamic comicInfo;
-  final StringSelectCubit stringSelectCubit;
+  final StringSelectCubit? stringSelectCubit;
 
   /// 有效阅读设置（全局 + 本漫覆盖），由阅读页构造闭包注入。
   ///
@@ -60,8 +60,9 @@ class ReaderHistoryController {
     );
     _historyLoadCompleted = true;
     _statusSubscription = _service.statusStream.listen((status) {
-      if (!stringSelectCubit.isClosed) {
-        stringSelectCubit.setDate(status);
+      final cubit = stringSelectCubit;
+      if (cubit != null && !cubit.isClosed) {
+        cubit.setDate(status);
       }
     });
   }
@@ -86,10 +87,13 @@ class ReaderHistoryController {
   int getHistoryPageIndex() => _service.lastPageIndex;
 
   /// 章节成功加载后恢复历史阅读位置，仅执行一次。
-  Future<void> handleHistoryScroll(BuildContext context) async {
-    if (isSkipped || _isHandlingHistoryScroll) return;
+  Future<void> handleHistoryScroll({
+    required WidgetRef ref,
+    required bool Function() isMounted,
+  }) async {
+    if (isSkipped || _isHandlingHistoryScroll || !isMounted()) return;
 
-    if (context.read<ReaderCubit>().state.currentSlot > 0) {
+    if (ref.read(readerProgressProvider).currentSlot > 0) {
       isSkipped = true;
       return;
     }
@@ -108,15 +112,15 @@ class ReaderHistoryController {
         return;
       }
       final readSetting = readEffectiveSetting();
-      final seamlessCubit = context.read<ReaderSeamlessCubit>();
-      if (!seamlessCubit.isSeamlessEnabled()) {
+      final seamless = ref.read(readerSeamlessProvider.notifier);
+      if (!seamless.isSeamlessEnabled) {
         isSkipped = true;
         return;
       }
 
-      final totalSlots = context.read<ReaderCubit>().state.totalSlots;
+      final totalSlots = ref.read(readerTotalSlotsProvider);
       if (totalSlots <= 0) return;
-      final targetIndex = seamlessCubit
+      final targetIndex = seamless
           .resolveEntryDefaultGlobalSlot(readSetting)
           .clamp(0, totalSlots - 1);
       if (targetIndex == 0) {
@@ -128,7 +132,7 @@ class ReaderHistoryController {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         try {
           await Future.delayed(Duration.zero);
-          if (!context.mounted) return;
+          if (!isMounted()) return;
           await jumpToGlobalSlot(targetIndex);
           isSkipped = true;
         } finally {
@@ -143,11 +147,10 @@ class ReaderHistoryController {
       try {
         // 延迟到下一事件循环，确保列表/分页容器完成首次布局。
         await Future.delayed(Duration.zero);
-        if (!context.mounted) return;
+        if (!isMounted()) return;
 
-        final cubit = context.read<ReaderCubit>();
         final readSetting = readEffectiveSetting();
-        final totalSlots = cubit.state.totalSlots;
+        final totalSlots = ref.read(readerTotalSlotsProvider);
         if (totalSlots <= 0) return;
 
         final enableDoublePage = readSetting.doublePageMode;
@@ -157,9 +160,9 @@ class ReaderHistoryController {
           insertLeadingBlank:
               enableDoublePage && readSetting.doublePageLeadingBlank,
         );
-        final seamlessCubit = context.read<ReaderSeamlessCubit>();
-        if (seamlessCubit.isSeamlessEnabled()) {
-          targetIndex = seamlessCubit.resolveHistoryGlobalSlot(
+        final seamless = ref.read(readerSeamlessProvider.notifier);
+        if (seamless.isSeamlessEnabled) {
+          targetIndex = seamless.resolveHistoryGlobalSlot(
             targetIndex,
             readSetting,
           );

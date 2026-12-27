@@ -1,13 +1,14 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/page/comic_info/json/normal/normal_comic_all_info.dart';
 import 'package:zephyr/page/comic_info/method/get_plugin_detail.dart';
-import 'package:zephyr/page/comic_read/cubit/reader_seamless_cubit.dart';
 import 'package:zephyr/page/comic_read/json/common_ep_info_json/common_ep_info_json.dart';
 import 'package:zephyr/page/comic_read/model/normal_comic_ep_info.dart';
 import 'package:zephyr/page/comic_read/model/seamless_transition_state.dart';
+import 'package:zephyr/page/comic_read/provider/reader_providers.dart';
 import 'package:zephyr/page/comic_read/widgets/modes/read_mode_utils.dart';
 import 'package:zephyr/page/comic_read/widgets/transition/chapter_transition_card.dart';
 import 'package:zephyr/type/enum.dart';
@@ -170,46 +171,54 @@ void main() {
     });
   });
 
-  group('ReaderSeamlessCubit 衔接卡片开关', () {
+  group('ReaderSeamlessNotifier 衔接卡片开关', () {
     test('关闭开关时条目与默认/历史起始槽位不含衔接卡片', () {
-      final cubit = ReaderSeamlessCubit(
+      final config = ReaderSessionConfig(
         comicId: 'c1',
+        initialOrder: 2,
+        epsNumber: 3,
         from: 'test',
         type: ComicEntryType.normal,
         comicInfo: _buildMultiChapterComicInfo(),
-        initialOrder: 2,
       );
-      addTearDown(cubit.close);
+      final container = ProviderContainer(
+        overrides: [
+          readerSessionConfigProvider.overrideWithValue(config),
+          readerSeamlessProvider.overrideWith(ReaderSeamless.new),
+        ],
+      );
+      addTearDown(container.dispose);
 
       const settingOff = ReadSettingState(showChapterTransitionCard: false);
       const settingOn = ReadSettingState(showChapterTransitionCard: true);
 
-      cubit.bootstrap(
+      final seamless = container.read(readerSeamlessProvider.notifier);
+      seamless.bootstrap(
         _epInfo(id: 'ep2', name: '第 2 话', pageCount: 3),
         2,
         settingOff,
       );
 
-      final entriesOff = cubit.buildColumnEntries(settingOff);
+      final entriesOff = seamless.buildColumnEntries(settingOff);
       expect(entriesOff.length, 3);
       expect(
         entriesOff.every((e) => e.type == ReadModeEntryType.image),
         isTrue,
       );
-      expect(cubit.resolveTotalSlots(settingOff), 3);
-      expect(cubit.resolveEntryDefaultGlobalSlot(settingOff), 0);
-      expect(cubit.resolveHistoryGlobalSlot(1, settingOff), 1);
-      expect(cubit.isTransitionSlot(0, settingOff), isFalse);
-      expect(cubit.currentChapterStartSlot, 0);
-      expect(cubit.currentChapterSlotCount, 3);
+      expect(seamless.resolveTotalSlots(settingOff), 3);
+      expect(seamless.resolveEntryDefaultGlobalSlot(settingOff), 0);
+      expect(seamless.resolveHistoryGlobalSlot(1, settingOff), 1);
+      expect(seamless.isTransitionSlot(0, settingOff), isFalse);
+      expect(container.read(readerSeamlessProvider).currentChapterStartSlot, 0);
+      expect(container.read(readerSeamlessProvider).currentChapterSlotCount, 3);
 
       // 切回开启时重算章节起始槽位
-      final newStart = cubit.syncCurrentChapterContext(settingOn);
+      final newStart = seamless.syncCurrentChapterContext(settingOn);
       expect(newStart, 1);
-      expect(cubit.currentChapterStartSlot, 1);
-      expect(cubit.resolveTotalSlots(settingOn), 5);
-      expect(cubit.isTransitionSlot(0, settingOn), isTrue);
-      expect(cubit.isTransitionSlot(4, settingOn), isTrue);
+      expect(container.read(readerSeamlessProvider).currentChapterStartSlot, 1);
+      expect(seamless.resolveTotalSlots(settingOn), 5);
+      expect(seamless.isTransitionSlot(0, settingOn), isTrue);
+      expect(seamless.isTransitionSlot(4, settingOn), isTrue);
     });
   });
 
