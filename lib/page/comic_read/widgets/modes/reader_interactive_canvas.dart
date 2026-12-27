@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:scrollview_observer/scrollview_observer.dart';
+import 'package:zephyr/page/comic_read/controller/reader_column_scroll_handle.dart';
 import 'package:zephyr/page/comic_read/controller/reader_input_controller.dart';
 import 'package:zephyr/page/comic_read/controller/reader_volume_controller.dart';
 import 'package:zephyr/page/comic_read/method/jump_chapter.dart';
@@ -26,7 +26,7 @@ class ReaderInteractiveCanvas extends ConsumerWidget {
     required this.comicId,
     required this.from,
     required this.inputController,
-    required this.observerController,
+    required this.columnScrollHandle,
     required this.scrollController,
     required this.pageController,
     required this.volumeController,
@@ -40,7 +40,7 @@ class ReaderInteractiveCanvas extends ConsumerWidget {
   final String comicId;
   final String from;
   final ReaderInputController inputController;
-  final ListObserverController observerController;
+  final ReaderColumnScrollHandle columnScrollHandle;
   final ScrollController scrollController;
   final PageController pageController;
   final ReaderVolumeController volumeController;
@@ -109,9 +109,11 @@ class ReaderInteractiveCanvas extends ConsumerWidget {
         return;
       }
       final readSetting = ref.readEffectiveReadSetting();
+      final currentSlot = ref.read(readerProgressProvider).currentSlot;
       final result = await seamless.triggerBoundary(
         previous: previous,
         readSetting: readSetting,
+        currentGlobalSlot: currentSlot,
       );
       if (result.targetGlobalSlot != null && context.mounted) {
         await onJumpToGlobalSlot(
@@ -179,7 +181,7 @@ class ReaderInteractiveCanvas extends ConsumerWidget {
                     from: from,
                     doublePageMode: config.doublePageMode,
                     doublePageLeadingBlank: config.doublePageLeadingBlank,
-                    observerController: observerController,
+                    columnScrollHandle: columnScrollHandle,
                     scrollController: scrollController,
                     volumeController: volumeController,
                     jumpChapter: jumpChapter,
@@ -204,6 +206,7 @@ class ReaderInteractiveCanvas extends ConsumerWidget {
                     jumpChapter: jumpChapter,
                     volumeController: volumeController,
                     shouldIgnoreSlotSync: shouldIgnoreSlotSync,
+                    onUserScrollActiveChanged: onUserScrollActiveChanged,
                     onGlobalSlotChanged: (slot) =>
                         unawaited(handleGlobalSlotChanged(slot)),
                     onEdgePrevious: seamlessEnabled
@@ -229,7 +232,7 @@ class _ColumnReaderPane extends ConsumerWidget {
     required this.from,
     required this.doublePageMode,
     required this.doublePageLeadingBlank,
-    required this.observerController,
+    required this.columnScrollHandle,
     required this.scrollController,
     required this.volumeController,
     required this.jumpChapter,
@@ -245,7 +248,7 @@ class _ColumnReaderPane extends ConsumerWidget {
   final String from;
   final bool doublePageMode;
   final bool doublePageLeadingBlank;
-  final ListObserverController observerController;
+  final ReaderColumnScrollHandle columnScrollHandle;
   final ScrollController scrollController;
   final ReaderVolumeController volumeController;
   final JumpChapter jumpChapter;
@@ -278,7 +281,7 @@ class _ColumnReaderPane extends ConsumerWidget {
         return ColumnModeWidget(
           key: ValueKey('col_${doublePageMode}_$doublePageLeadingBlank'),
           comicId: comicId,
-          observerController: observerController,
+          columnScrollHandle: columnScrollHandle,
           scrollController: scrollController,
           from: from,
           parentPhysics: physics,

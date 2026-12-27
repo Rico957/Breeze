@@ -55,6 +55,7 @@ class ReaderSlotLayout {
     required this.insertLeadingBlank,
     required this.showChapterTransitionCard,
     required this.hasLeadingTransition,
+    this.columnCenterSlot = 0,
   });
 
   static const empty = ReaderSlotLayout(
@@ -66,6 +67,7 @@ class ReaderSlotLayout {
     insertLeadingBlank: false,
     showChapterTransitionCard: true,
     hasLeadingTransition: false,
+    columnCenterSlot: 0,
   );
 
   final List<ReadModeEntry> entries;
@@ -76,6 +78,14 @@ class ReaderSlotLayout {
   final bool insertLeadingBlank;
   final bool showChapterTransitionCard;
   final bool hasLeadingTransition;
+
+  /// 条漫双向 `CustomScrollView(center: ...)` 的中心锚点槽位（初始章节首槽）。
+  ///
+  /// 位于 `[0, columnCenterSlot)` 的槽位放入向上增长的反向 sliver；
+  /// 位于 `[columnCenterSlot, totalSlots)` 的槽位放入向下增长的正向 sliver。
+  /// 这样向上加载任意多个上一话时，正向与已有反向槽位的索引和滚动偏移量都保持不变，
+  /// 彻底消除“先跳到上一章顶部再往下滚回当前位置”的视觉跳动。
+  final int columnCenterSlot;
 
   int get totalSlots => slots.length;
 
@@ -145,14 +155,16 @@ class ReaderSlotLayout {
     return result;
   }
 
-  /// 估算列模式下 [targetGlobalSlot] 之前所有槽位的累计高度（不含顶部边距）。
-  double estimateColumnHeightBeforeSlot({
-    required int targetGlobalSlot,
+  double _estimateSlotHeight({
+    required int slotIndex,
     required double contentWidth,
     required Size Function(int cacheIndex) getSizeValue,
     required double defaultHeight,
   }) {
-    if (targetGlobalSlot <= 0 || slots.isEmpty) return 0.0;
+    final span = slots[slotIndex];
+    if (span.isTransition) {
+      return 220.0;
+    }
 
     final panelWidth = enableDoublePage
         ? (contentWidth / 2).clamp(1.0, contentWidth)
@@ -174,24 +186,83 @@ class ReaderSlotLayout {
       return defaultHeight;
     }
 
+    final primaryH = entryHeight(entries[span.primaryEntryIndex], panelWidth);
+    final secondaryIndex = span.secondaryEntryIndex;
+    if (!enableDoublePage || secondaryIndex == null) {
+      return primaryH;
+    }
+    final secondaryH = entryHeight(entries[secondaryIndex], panelWidth);
+    return math.max(primaryH, secondaryH);
+  }
+
+  /// 估算列模式下 [targetGlobalSlot] 之前所有槽位的累计高度（不含顶部边距）。
+  double estimateColumnHeightBeforeSlot({
+    required int targetGlobalSlot,
+    required double contentWidth,
+    required Size Function(int cacheIndex) getSizeValue,
+    required double defaultHeight,
+  }) {
+    if (targetGlobalSlot <= 0 || slots.isEmpty) return 0.0;
+
     final limit = math.min(targetGlobalSlot, slots.length);
     var totalHeight = 0.0;
     for (var i = 0; i < limit; i++) {
-      final span = slots[i];
-      if (span.isTransition) {
-        totalHeight += 220.0;
-        continue;
-      }
-      final primaryH = entryHeight(entries[span.primaryEntryIndex], panelWidth);
-      final secondaryIndex = span.secondaryEntryIndex;
-      if (!enableDoublePage || secondaryIndex == null) {
-        totalHeight += primaryH;
-        continue;
-      }
-      final secondaryH = entryHeight(entries[secondaryIndex], panelWidth);
-      totalHeight += math.max(primaryH, secondaryH);
+      totalHeight += _estimateSlotHeight(
+        slotIndex: i,
+        contentWidth: contentWidth,
+        getSizeValue: getSizeValue,
+        defaultHeight: defaultHeight,
+      );
     }
     return totalHeight;
+  }
+
+  /// 估算双向列模式（以 [columnCenterSlot] 为中心锚点）下 [targetGlobalSlot]
+  /// 的有符号目标滚动偏移量：
+  /// - `targetGlobalSlot < columnCenterSlot`：位于反向 sliver（负偏移）；
+  /// - `targetGlobalSlot == columnCenterSlot`：位于中心锚点（0.0）；
+  /// - `targetGlobalSlot > columnCenterSlot`：位于正向 sliver（正偏移）。
+  double estimateColumnOffsetForSlot({
+    required int targetGlobalSlot,
+    required double contentWidth,
+    required Size Function(int cacheIndex) getSizeValue,
+    required double defaultHeight,
+    double topPadding = 0.0,
+    double topOffset = 0.0,
+  }) {
+    if (slots.isEmpty) return 0.0;
+
+    final clampedTarget = targetGlobalSlot.clamp(0, slots.length - 1);
+    final pivot = columnCenterSlot.clamp(0, slots.length);
+
+    if (clampedTarget == pivot) {
+      return 0.0;
+    }
+
+    if (clampedTarget < pivot) {
+      var distance = 0.0;
+      for (var i = clampedTarget; i < pivot; i++) {
+        distance += _estimateSlotHeight(
+          slotIndex: i,
+          contentWidth: contentWidth,
+          getSizeValue: getSizeValue,
+          defaultHeight: defaultHeight,
+        );
+      }
+      return -distance - topOffset;
+    }
+
+    var distance = 0.0;
+    for (var i = pivot; i < clampedTarget; i++) {
+      distance += _estimateSlotHeight(
+        slotIndex: i,
+        contentWidth: contentWidth,
+        getSizeValue: getSizeValue,
+        defaultHeight: defaultHeight,
+      );
+    }
+    final leadingPadding = pivot == 0 ? topPadding : 0.0;
+    return distance + leadingPadding - topOffset;
   }
 }
 
@@ -364,6 +435,9 @@ abstract final class ReaderSlotMapper {
         ),
     };
 
+    final columnCenterSlot = (chapterRanges[initialOrder]?.startSlot ?? 0)
+        .clamp(0, spans.length);
+
     return ReaderSlotLayout(
       entries: List<ReadModeEntry>.unmodifiable(entries),
       doublePageSlots: List<ReadModeDoublePageSlot>.unmodifiable(
@@ -375,6 +449,7 @@ abstract final class ReaderSlotMapper {
       insertLeadingBlank: insertLeadingBlank,
       showChapterTransitionCard: showTransitionCard,
       hasLeadingTransition: hasLeadingTransition,
+      columnCenterSlot: columnCenterSlot,
     );
   }
 

@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:scrollview_observer/scrollview_observer.dart';
+import 'package:zephyr/page/comic_read/controller/reader_column_scroll_handle.dart';
 import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
 import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
 import 'package:zephyr/page/comic_read/widgets/controls/slider.dart';
@@ -30,7 +30,7 @@ void main() {
             body: Row(
               children: [
                 SliderWidget(
-                  observerController: ListObserverController(),
+                  columnScrollHandle: ReaderColumnScrollHandle(),
                   pageController: pageController,
                 ),
               ],

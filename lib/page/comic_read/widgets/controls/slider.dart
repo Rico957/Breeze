@@ -4,10 +4,10 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:scrollview_observer/scrollview_observer.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/i18n/strings.g.dart';
 import 'package:zephyr/main.dart';
+import 'package:zephyr/page/comic_read/controller/reader_column_scroll_handle.dart';
 import 'package:zephyr/page/comic_read/provider/reader_image_size_provider.dart';
 import 'package:zephyr/page/comic_read/provider/reader_interaction_providers.dart';
 import 'package:zephyr/page/comic_read/provider/reader_seamless_provider.dart';
@@ -17,7 +17,7 @@ import 'package:zephyr/ui/ui.dart';
 import 'package:zephyr/util/context/context_extensions.dart';
 
 class SliderWidget extends ConsumerStatefulWidget {
-  final ListObserverController observerController;
+  final ReaderColumnScrollHandle columnScrollHandle;
   final PageController pageController;
   final int Function()? getCurrentChapterSlotCount;
   final int Function(int globalSlot)? mapGlobalToLocalSlot;
@@ -29,7 +29,7 @@ class SliderWidget extends ConsumerStatefulWidget {
 
   const SliderWidget({
     super.key,
-    required this.observerController,
+    required this.columnScrollHandle,
     required this.pageController,
     this.getCurrentChapterSlotCount,
     this.mapGlobalToLocalSlot,
@@ -140,19 +140,33 @@ class _SliderWidgetState extends ConsumerState<SliderWidget> {
     Overlay.of(context).insert(_overlayEntry!);
   }
 
+  double _resolveTopPadding(ReadSettingState readSetting) {
+    if (!readSetting.comicReadTopContainer) return 0.0;
+    final padding = MediaQuery.paddingOf(context);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    return padding.top > 0 ? padding.top : viewPadding.top;
+  }
+
   void _jumpColumnWithOffsetThenCorrection(
     int targetGlobalSlot,
     ReadSettingState readSetting,
   ) {
-    widget.observerController.clearScrollIndexCache();
+    widget.columnScrollHandle.clearScrollIndexCache();
     var jumpedByOffset = false;
-    final scrollController = widget.observerController.controller;
-    if (scrollController != null && scrollController.hasClients) {
+    final scrollController = widget.columnScrollHandle.scrollController;
+    if (scrollController.hasClients) {
       try {
-        final double roughOffset;
         final estimate = widget.estimateColumnOffset;
         if (estimate != null) {
-          roughOffset = estimate(context, targetGlobalSlot);
+          final roughOffset = estimate(context, targetGlobalSlot);
+          final position = scrollController.position;
+          scrollController.jumpTo(
+            roughOffset.clamp(
+              position.minScrollExtent,
+              position.maxScrollExtent,
+            ),
+          );
+          jumpedByOffset = true;
         } else {
           final viewportWidth = MediaQuery.sizeOf(context).width;
           final contentWidth = getConstrainedImageWidth(
@@ -163,26 +177,32 @@ class _SliderWidgetState extends ConsumerState<SliderWidget> {
           final layout = ref.read(readerSlotLayoutProvider);
           final imageSizeNotifier = ref.read(readerImageSizeProvider.notifier);
           if (!layout.isEmpty) {
-            roughOffset =
-                layout.estimateColumnHeightBeforeSlot(
-                  targetGlobalSlot: targetGlobalSlot,
-                  contentWidth: contentWidth,
-                  getSizeValue: imageSizeNotifier.getSizeValue,
-                  defaultHeight: imageSizeNotifier.defaultHeight,
-                ) +
-                getReaderTopOffset(context);
+            jumpedByOffset = widget.columnScrollHandle.jumpRoughToGlobalSlot(
+              layout: layout,
+              targetGlobalSlot: targetGlobalSlot,
+              contentWidth: contentWidth,
+              getSizeValue: imageSizeNotifier.getSizeValue,
+              defaultHeight: imageSizeNotifier.defaultHeight,
+              topPadding: _resolveTopPadding(readSetting),
+              topOffset: getReaderTopOffset(context),
+            );
           } else {
-            roughOffset = getOffset(
+            final roughOffset = getOffset(
               context,
               ref,
               targetGlobalSlot,
               imageWidth: contentWidth,
             );
+            final position = scrollController.position;
+            scrollController.jumpTo(
+              roughOffset.clamp(
+                position.minScrollExtent,
+                position.maxScrollExtent,
+              ),
+            );
+            jumpedByOffset = true;
           }
         }
-        final maxScrollExtent = scrollController.position.maxScrollExtent;
-        scrollController.jumpTo(roughOffset.clamp(0.0, maxScrollExtent));
-        jumpedByOffset = true;
       } catch (e) {
         logger.e(e);
       }
@@ -201,9 +221,13 @@ class _SliderWidgetState extends ConsumerState<SliderWidget> {
 
   void _jumpColumnWithSecondCorrection(int targetGlobalSlot) {
     void jumpNow() {
-      widget.observerController.jumpTo(
-        index: targetGlobalSlot,
-        offset: (offset) => getReaderTopOffset(context),
+      final layout = ref.read(readerSlotLayoutProvider);
+      unawaited(
+        widget.columnScrollHandle.jumpPreciseToGlobalSlot(
+          layout: layout,
+          targetGlobalSlot: targetGlobalSlot,
+          topOffset: getReaderTopOffset(context),
+        ),
       );
     }
 

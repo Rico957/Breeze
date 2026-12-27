@@ -400,10 +400,13 @@ class ReaderSeamless extends _$ReaderSeamless {
   Future<SeamlessBoundaryResult> triggerBoundary({
     required bool previous,
     required ReadSettingState readSetting,
+    int? currentGlobalSlot,
   }) async {
     if (state.loadedChapters.isEmpty || !ref.mounted) {
       return const SeamlessBoundaryResult();
     }
+
+    final anchorSlot = currentGlobalSlot ?? state.currentChapterStartSlot;
 
     if (previous) {
       if (!canLoadPreviousChapter()) {
@@ -415,13 +418,14 @@ class ReaderSeamless extends _$ReaderSeamless {
         if (revealed) {
           _setTransitionStatus(nextOrder, SeamlessTransitionStatus.hidden);
           return SeamlessBoundaryResult(
-            targetGlobalSlot: state.currentChapterStartSlot + 1,
+            targetGlobalSlot: anchorSlot + 1,
+            prependedSlotCount: 1,
           );
         }
       }
       return _ensureBoundaryResolved(
         nextOrder: nextOrder,
-        currentGlobalSlot: state.currentChapterStartSlot,
+        currentGlobalSlot: anchorSlot,
         readSetting: readSetting,
       );
     }
@@ -437,7 +441,7 @@ class ReaderSeamless extends _$ReaderSeamless {
       if (status != SeamlessTransitionStatus.loading) {
         return _ensureBoundaryResolved(
           nextOrder: nextOrder,
-          currentGlobalSlot: state.currentChapterStartSlot,
+          currentGlobalSlot: anchorSlot,
           readSetting: readSetting,
         );
       }
@@ -453,7 +457,7 @@ class ReaderSeamless extends _$ReaderSeamless {
         status == SeamlessTransitionStatus.error) {
       return _ensureBoundaryResolved(
         nextOrder: nextOrder,
-        currentGlobalSlot: state.currentChapterStartSlot,
+        currentGlobalSlot: anchorSlot,
         readSetting: readSetting,
       );
     }

@@ -27,6 +27,7 @@ class RowModeWidget extends ConsumerStatefulWidget {
   final JumpChapter jumpChapter;
   final ReaderVolumeController volumeController;
   final ValueChanged<int> onGlobalSlotChanged;
+  final ValueChanged<bool>? onUserScrollActiveChanged;
   final Future<void> Function()? onEdgePrevious;
   final Future<void> Function()? onEdgeNext;
   final ValueChanged<int> onTransitionAction;
@@ -41,6 +42,7 @@ class RowModeWidget extends ConsumerStatefulWidget {
     required this.jumpChapter,
     required this.volumeController,
     required this.onGlobalSlotChanged,
+    this.onUserScrollActiveChanged,
     this.onEdgePrevious,
     this.onEdgeNext,
     required this.onTransitionAction,
@@ -58,6 +60,7 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
   @override
   void dispose() {
     _pageChangedTimer?.cancel();
+    widget.onUserScrollActiveChanged?.call(false);
     ReaderActivityGate.instance.setScrolling(false);
     super.dispose();
   }
@@ -115,9 +118,11 @@ class _RowModeWidgetState extends ConsumerState<RowModeWidget> {
       onNotification: (ScrollNotification notification) {
         if (notification is ScrollStartNotification &&
             notification.dragDetails != null) {
+          widget.onUserScrollActiveChanged?.call(true);
           ReaderActivityGate.instance.setScrolling(true);
           widget.onPageDragStart?.call();
         } else if (notification is ScrollEndNotification) {
+          widget.onUserScrollActiveChanged?.call(false);
           ReaderActivityGate.instance.setScrolling(false);
         }
 

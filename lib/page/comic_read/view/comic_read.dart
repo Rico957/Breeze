@@ -4,7 +4,6 @@ import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:scrollview_observer/scrollview_observer.dart';
 import 'package:zephyr/config/global/global_setting.dart';
 import 'package:zephyr/cubit/string_select.dart';
 import 'package:zephyr/page/comic_read/controller/controller.dart';
@@ -116,7 +115,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
 
   final _pageController = PageController(initialPage: 0);
   final _scrollController = CalmScrollController();
-  late final ListObserverController _observerController;
+  late final ReaderColumnScrollHandle _columnScrollHandle;
   final _transformationController = TransformationController();
   final _imagePrefetchController = ReaderImagePrefetchController();
 
@@ -159,7 +158,9 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
   void initState() {
     super.initState();
     ReaderActivityGate.instance.enterReader();
-    _observerController = ListObserverController(controller: _scrollController);
+    _columnScrollHandle = ReaderColumnScrollHandle(
+      scrollController: _scrollController,
+    );
 
     // 绑定本漫独立阅读设置，供有效值计算使用。
     ref
@@ -486,7 +487,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
               comicId: _config.comicId,
               from: _config.from,
               inputController: _inputController,
-              observerController: _observerController,
+              columnScrollHandle: _columnScrollHandle,
               scrollController: _scrollController,
               pageController: _pageController,
               volumeController: _volumeController,
@@ -513,7 +514,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
               type: _config.type,
               comicInfo: _config.comicInfo,
               sliderWidget: SliderWidget(
-                observerController: _observerController,
+                columnScrollHandle: _columnScrollHandle,
                 pageController: _pageController,
               ),
               order: _config.initialOrder,
@@ -840,16 +841,17 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
 
     try {
       // 布局/分槽变化后旧缓存的索引像素偏移已失效，必须清空后再跳。
-      _observerController.clearScrollIndexCache();
+      _columnScrollHandle.clearScrollIndexCache();
       if (!_scrollController.hasClients) return;
 
+      final layout = ref.read(readerSlotLayoutProvider);
       _jumpColumnRoughOffset(safeTarget, readSetting);
-      if (safeTarget <= 0) {
+      if (safeTarget == layout.columnCenterSlot) {
         await _waitPostFrame();
         return;
       }
 
-      // 等一帧让 ListView 在粗略偏移处完成子节点布局，
+      // 等一帧让 CustomScrollView 在粗略偏移处完成子节点布局，
       // 否则 observerController.jumpTo 会基于旧视口子项步进并覆盖粗略偏移。
       await _waitPostFrame();
       if (!mounted ||
@@ -859,9 +861,10 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
         return;
       }
 
-      await _observerController.jumpTo(
-        index: safeTarget,
-        offset: (offset) => getReaderTopOffset(context),
+      await _columnScrollHandle.jumpPreciseToGlobalSlot(
+        layout: ref.read(readerSlotLayoutProvider),
+        targetGlobalSlot: safeTarget,
+        topOffset: getReaderTopOffset(context),
       );
       await _waitPostFrame();
     } finally {
@@ -872,13 +875,15 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
     }
   }
 
+  double _resolveColumnTopPadding(ReadSettingState readSetting) {
+    if (!readSetting.comicReadTopContainer) return 0.0;
+    final padding = MediaQuery.paddingOf(context);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    return padding.top > 0 ? padding.top : viewPadding.top;
+  }
+
   void _jumpColumnRoughOffset(int safeTarget, ReadSettingState readSetting) {
     if (!mounted || !_scrollController.hasClients) return;
-    if (safeTarget <= 0) {
-      _scrollController.jumpTo(0.0);
-      return;
-    }
-
     final layout = ref.read(readerSlotLayoutProvider);
     final imageSizeNotifier = ref.read(readerImageSizeProvider.notifier);
     final containerWidth = MediaQuery.sizeOf(context).width;
@@ -887,21 +892,15 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
       enableSidePadding: readSetting.sidePaddingEnabled,
       sidePaddingPercent: readSetting.sidePaddingPercent,
     );
-    final estimatedHeight = layout.estimateColumnHeightBeforeSlot(
+    _columnScrollHandle.jumpRoughToGlobalSlot(
+      layout: layout,
       targetGlobalSlot: safeTarget,
       contentWidth: contentWidth,
       getSizeValue: imageSizeNotifier.getSizeValue,
       defaultHeight: imageSizeNotifier.defaultHeight,
+      topPadding: _resolveColumnTopPadding(readSetting),
+      topOffset: getReaderTopOffset(context),
     );
-    if (estimatedHeight > 0) {
-      final newOffset = estimatedHeight + getReaderTopOffset(context);
-      _scrollController.jumpTo(
-        newOffset.clamp(
-          _scrollController.position.minScrollExtent,
-          _scrollController.position.maxScrollExtent,
-        ),
-      );
-    }
   }
 
   Future<void> _jumpToGlobalSlot(
@@ -915,38 +914,114 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
     final maxSlot = (totalSlots - 1).clamp(0, 999999999);
     final safeTarget = targetGlobalSlot.clamp(0, maxSlot);
 
+    final generation = ++_slotSyncGeneration;
+    _suppressViewportSlotSync = true;
+
     ref.read(readerProgressProvider.notifier).jumpToSlot(safeTarget);
     seamless.applyCurrentChapterByGlobalSlot(safeTarget, readSetting);
 
     if (isColumnReadMode(readSetting.readMode)) {
-      _observerController.clearScrollIndexCache();
-      final hadClients = _scrollController.hasClients;
-      if (hadClients) {
-        _jumpColumnRoughOffset(safeTarget, readSetting);
+      _columnScrollHandle.clearScrollIndexCache();
+      final layout = ref.read(readerSlotLayoutProvider);
+
+      // 向上加载上一话（prepend）：双向 CustomScrollView(center: ...) 会把新章节
+      // 追加到中心锚点之上的反向 sliver，当前视口像素与已有槽位位置均不移动，
+      // 因此无需 jumpTo，只需等待这一帧完成布局扩展 minScrollExtent 即可。
+      if (prependedSlotCount > 0) {
+        if (layout.columnCenterSlot == prependedSlotCount &&
+            _scrollController.hasClients &&
+            _scrollController.position.hasPixels) {
+          final topPadding = _resolveColumnTopPadding(readSetting);
+          if (topPadding > 0) {
+            _scrollController.position.correctPixels(
+              _scrollController.position.pixels - topPadding,
+            );
+          }
+        }
+        try {
+          await _waitPostFrame();
+        } finally {
+          if (mounted && generation == _slotSyncGeneration) {
+            _suppressViewportSlotSync = false;
+          }
+        }
+        return;
       }
 
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (!mounted || !_scrollController.hasClients) return;
+      try {
+        final hadClients = _scrollController.hasClients;
+        if (hadClients) {
+          _jumpColumnRoughOffset(safeTarget, readSetting);
+        }
+
+        await _waitPostFrame();
+        if (!mounted ||
+            generation != _slotSyncGeneration ||
+            !_scrollController.hasClients) {
+          return;
+        }
         if (!hadClients) {
           _jumpColumnRoughOffset(safeTarget, readSetting);
           await _waitPostFrame();
-          if (!mounted || !_scrollController.hasClients) return;
+          if (!mounted ||
+              generation != _slotSyncGeneration ||
+              !_scrollController.hasClients) {
+            return;
+          }
         }
-        if (safeTarget > 0) {
-          await _observerController.jumpTo(
-            index: safeTarget,
-            offset: (offset) => getReaderTopOffset(context),
+        if (safeTarget != layout.columnCenterSlot) {
+          await _columnScrollHandle.jumpPreciseToGlobalSlot(
+            layout: ref.read(readerSlotLayoutProvider),
+            targetGlobalSlot: safeTarget,
+            topOffset: getReaderTopOffset(context),
           );
+          await _waitPostFrame();
         }
-      });
+      } finally {
+        if (mounted && generation == _slotSyncGeneration) {
+          _suppressViewportSlotSync = false;
+        }
+      }
       return;
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_pageController.hasClients) {
-        _pageController.jumpToPage(safeTarget);
+    // 横向分页模式：向上前置章节时在首帧布局前直接修正像素偏移，
+    // 避免 PageView 先渲染上一章第 1 页再跳回当前页的闪烁。
+    ScrollHoldController? hold;
+    if (prependedSlotCount > 0 && _pageController.hasClients) {
+      final position = _pageController.position;
+      if (position.hasPixels &&
+          position.hasViewportDimension &&
+          position.viewportDimension > 0) {
+        final shiftedPixels =
+            position.pixels + prependedSlotCount * position.viewportDimension;
+        if (!_isUserScrollActive) {
+          position.jumpTo(shiftedPixels);
+          hold = position.hold(() {});
+        } else {
+          position.correctPixels(shiftedPixels);
+        }
       }
-    });
+    }
+
+    try {
+      await _waitPostFrame();
+      hold?.cancel();
+      hold = null;
+      if (!mounted || generation != _slotSyncGeneration) return;
+      if (_pageController.hasClients && !_isUserScrollActive) {
+        final currentPage = _pageController.page;
+        if (prependedSlotCount == 0 ||
+            currentPage == null ||
+            (currentPage - safeTarget).abs() > 0.01) {
+          _pageController.jumpToPage(safeTarget);
+        }
+      }
+    } finally {
+      hold?.cancel();
+      if (mounted && generation == _slotSyncGeneration) {
+        _suppressViewportSlotSync = false;
+      }
+    }
   }
 }
