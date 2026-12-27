@@ -13,6 +13,9 @@ const _successUuid = 'test-runtime-lifecycle-success';
 const _noInitUuid = 'test-runtime-lifecycle-no-init';
 const _failInitUuid = 'test-runtime-lifecycle-init-fail';
 const _disableUuid = 'test-runtime-lifecycle-disable';
+const _eagerOkUuid = 'test-runtime-lifecycle-eager-ok';
+const _eagerDisabledUuid = 'test-runtime-lifecycle-eager-disabled';
+const _eagerBrokenUuid = 'test-runtime-lifecycle-eager-broken';
 
 String _script(String uuid, {required bool withInit, bool initFails = false}) {
   return '''
@@ -96,6 +99,9 @@ void main() {
     _noInitUuid,
     _failInitUuid,
     _disableUuid,
+    _eagerOkUuid,
+    _eagerDisabledUuid,
+    _eagerBrokenUuid,
   ];
 
   setUp(() async {
@@ -231,5 +237,61 @@ void main() {
 
     expect(await isQjsRuntimeInitialized(name: _disableUuid), isFalse);
     expect(PluginRegistryService.I.isPluginInitOk(_disableUuid), isFalse);
+  });
+
+  test('initializeActivePlugins 立即初始化已启用插件，跳过禁用插件并隔离失败', () async {
+    final now = DateTime.now().toUtc();
+    await database.plugins.putInfosWithScripts([
+      PluginInfo(
+        uuid: _eagerBrokenUuid,
+        version: '1.0.0',
+        originScript: '',
+        insertedAt: now,
+        updatedAt: now,
+        isEnabled: true,
+        isDeleted: false,
+        lastLoadSuccess: false,
+        debug: false,
+      ),
+      PluginInfo(
+        uuid: _eagerOkUuid,
+        version: '1.0.0',
+        originScript: _script(_eagerOkUuid, withInit: true),
+        insertedAt: now.add(const Duration(seconds: 1)),
+        updatedAt: now,
+        isEnabled: true,
+        isDeleted: false,
+        lastLoadSuccess: false,
+        debug: false,
+      ),
+      PluginInfo(
+        uuid: _eagerDisabledUuid,
+        version: '1.0.0',
+        originScript: _script(_eagerDisabledUuid, withInit: true),
+        insertedAt: now.add(const Duration(seconds: 2)),
+        updatedAt: now,
+        isEnabled: false,
+        isDeleted: false,
+        lastLoadSuccess: false,
+        debug: false,
+      ),
+    ]);
+    await PluginRegistryService.I.init();
+
+    await PluginRegistryService.I.initializeActivePlugins();
+
+    await _waitFor(
+      () async => PluginRegistryService.I.isPluginInitOk(_eagerOkUuid),
+      reason: '立即初始化后已启用插件应完成 init',
+    );
+    expect(await isQjsRuntimeInitialized(name: _eagerOkUuid), isTrue);
+    expect(await _readInitCalls(_eagerOkUuid), 1);
+
+    expect(await isQjsRuntimeInitialized(name: _eagerDisabledUuid), isFalse);
+    expect(PluginRegistryService.I.isPluginInitOk(_eagerDisabledUuid), isFalse);
+
+    final broken = PluginRegistryService.I.getByUuid(_eagerBrokenUuid);
+    expect(broken?.lastLoadSuccess, isFalse);
+    expect(broken?.lastLoadError, isNotNull);
   });
 }

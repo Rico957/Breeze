@@ -84,6 +84,7 @@ class _AppBootstrapViewState extends ConsumerState<AppBootstrapView> {
     updateStatus(t.appBootstrap.initializing);
     await ensureLocalComicPluginInstalled();
     await PluginRegistryService.I.init();
+    unawaited(PluginRegistryService.I.initializeActivePlugins());
     PluginCloudUpdateService.I.scheduleSilentCloudUpdate(
       delay: const Duration(minutes: 1),
     );

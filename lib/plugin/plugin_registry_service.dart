@@ -266,6 +266,56 @@ class PluginRegistryService {
   }
 
   Future<void>? _missingInfoLoad;
+  Future<void>? _activePluginInit;
+
+  /// 立即并行初始化所有已启用的插件 runtime，并触发各自 `init` 预热。
+  ///
+  /// 各插件独立并行执行 runtime 安装与 `init`（含网络请求等异步操作），
+  /// 单个插件失败只记录日志并更新状态，不阻塞其余插件。
+  Future<void> initializeActivePlugins() {
+    final running = _activePluginInit;
+    if (running != null) {
+      return running;
+    }
+    final future = _initializeActivePlugins().whenComplete(() {
+      _activePluginInit = null;
+    });
+    _activePluginInit = future;
+    return future;
+  }
+
+  Future<void> _initializeActivePlugins() async {
+    final plugins = sortPlugins(activePlugins());
+    await Future.wait(
+      plugins.map((plugin) async {
+        final latest = _states[plugin.uuid];
+        if (latest == null || !latest.isActive) {
+          return;
+        }
+        final runtimeName = resolveRuntimeName(latest.uuid);
+        try {
+          final installed = await PluginRuntimeManager.I.ensureReady(
+            pluginId: latest.uuid,
+            runtimeName: runtimeName,
+            pluginDebug: latest.debug,
+            loadSource: () => _resolveBundleJs(latest),
+          );
+          if (installed) {
+            _pluginInitDone.remove(latest.uuid);
+            _clearInitOk(latest.uuid);
+          }
+          await runPluginInitIfNeeded(latest, runtimeName: runtimeName);
+        } catch (e, st) {
+          logger.w('启动时初始化插件失败: ${latest.uuid}', error: e, stackTrace: st);
+          await updateLoadResult(
+            latest.uuid,
+            success: false,
+            error: _qjsCallErrorMessage(e),
+          );
+        }
+      }),
+    );
+  }
 
   /// 只给 DB 里没有可用 `getInfoJson` 的插件补拉 getInfo。
   ///
