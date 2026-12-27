@@ -35,7 +35,7 @@ import 'package:zephyr/util/ohos/platform.dart';
 import 'package:zephyr/util/platform/platform_compat.dart';
 
 @RoutePage()
-class ComicReadPage extends StatelessWidget {
+class ComicReadPage extends StatefulWidget {
   final String comicId;
   final int order;
   final String chapterId;
@@ -65,6 +65,13 @@ class ComicReadPage extends StatelessWidget {
     required this.comicInfo,
   });
 
+  @override
+  State<ComicReadPage> createState() => _ComicReadPageState();
+}
+
+class _ComicReadPageState extends State<ComicReadPage> {
+  late final ReaderSessionConfig _config;
+
   static double _resolveInitialViewportWidth() {
     final views = WidgetsBinding.instance.platformDispatcher.views;
     if (views.isEmpty) return 400.0;
@@ -75,26 +82,30 @@ class ComicReadPage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final config = ReaderSessionConfig(
-      comicId: comicId,
-      initialOrder: order,
-      chapterId: chapterId,
-      requestId: requestId,
-      storageChapterId: storageChapterId,
-      logicalKey: logicalKey,
-      chapterExtern: chapterExtern,
-      epsNumber: epsNumber,
-      from: from,
-      type: type,
-      comicInfo: comicInfo,
-      onHistorySummaryChanged: onHistorySummaryChanged,
+  void initState() {
+    super.initState();
+    _config = ReaderSessionConfig(
+      comicId: widget.comicId,
+      initialOrder: widget.order,
+      chapterId: widget.chapterId,
+      requestId: widget.requestId,
+      storageChapterId: widget.storageChapterId,
+      logicalKey: widget.logicalKey,
+      chapterExtern: widget.chapterExtern,
+      epsNumber: widget.epsNumber,
+      from: widget.from,
+      type: widget.type,
+      comicInfo: widget.comicInfo,
+      onHistorySummaryChanged: widget.onHistorySummaryChanged,
       initialViewportWidth: _resolveInitialViewportWidth(),
     );
+  }
 
+  @override
+  Widget build(BuildContext context) {
     return ProviderScope(
-      overrides: buildReaderScopeOverrides(config),
-      child: _ComicReadView(config: config),
+      overrides: buildReaderScopeOverrides(_config),
+      child: _ComicReadView(config: _config),
     );
   }
 }

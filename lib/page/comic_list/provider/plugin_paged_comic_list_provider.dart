@@ -69,7 +69,9 @@ Map<String, dynamic> _sanitizePluginItemMap(dynamic item) {
 class PluginPagedComicList extends _$PluginPagedComicList {
   @override
   PluginPagedComicListState build() {
-    final config = ref.watch(pluginPagedComicListConfigProvider);
+    // 仅在初始化时读取配置；父级重建会生成新的 config 实例（含闭包），
+    // 若用 watch 会在翻页/布局切换等无关重建时重置列表为 initial 并卡在加载中。
+    final config = ref.read(pluginPagedComicListConfigProvider);
     final startPage = (config?.initialPage ?? 1) < 1 ? 1 : config!.initialPage;
     return PluginPagedComicListState(page: startPage);
   }
