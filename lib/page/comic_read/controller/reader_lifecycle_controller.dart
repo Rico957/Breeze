@@ -42,12 +42,15 @@ class ReaderLifecycleController {
 
   bool _hasBootstrappedReadState = false;
   bool _isDesktopFullscreen = false;
+  bool _isDisposed = false;
+  bool _initialMenuHideCancelled = false;
+  Timer? _initialMenuHideTimer;
 
   bool get hasBootstrappedReadState => _hasBootstrappedReadState;
   bool get isDesktopFullscreen => _isDesktopFullscreen;
 
   bool get _isAndroid => !kIsWeb && BreezePlatform.isAndroid;
-  bool get _mounted => context.mounted;
+  bool get _mounted => !_isDisposed && context.mounted;
 
   /// 在 `State.initState` 中调用，安排首帧系统栏与桌面全屏同步。
   void init() {
@@ -56,6 +59,8 @@ class ReaderLifecycleController {
 
   /// 在 `State.dispose` 中调用，释放本控制器及协调相关资源。
   Future<void> dispose() async {
+    _isDisposed = true;
+    cancelInitialMenuAutoHide();
     autoReadController.dispose();
     systemUiController.dispose();
     await systemUiController.restoreSystemBars();
@@ -67,6 +72,57 @@ class ReaderLifecycleController {
 
   /// 标记页面已成功 bootstrap 初始阅读状态。
   void markReadStateBootstrapped() => _hasBootstrappedReadState = true;
+
+  /// 取消进入阅读器后的自动收起菜单定时器（例如用户已手动切换菜单）。
+  void cancelInitialMenuAutoHide() {
+    _initialMenuHideCancelled = true;
+    _initialMenuHideTimer?.cancel();
+    _initialMenuHideTimer = null;
+  }
+
+  /// 在首章内容就绪且操作栏已完成首帧渲染后，安排延迟收起操作栏。
+  ///
+  /// 避免章节加载耗时超过固定延迟或与路由入场/首帧图片解码重叠时，
+  /// 操作栏尚未挂载或动画帧被丢弃导致「无动画直接消失」。
+  void scheduleInitialMenuAutoHide({
+    Duration delay = const Duration(milliseconds: 300),
+  }) {
+    if (_initialMenuHideCancelled || !_mounted) return;
+    _initialMenuHideTimer?.cancel();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_initialMenuHideCancelled || !_mounted) return;
+      final routeAnimation = ModalRoute.of(context)?.animation;
+      if (routeAnimation != null && routeAnimation.isAnimating) {
+        void onRouteStatusChanged(AnimationStatus status) {
+          if (status.isCompleted || status.isDismissed) {
+            routeAnimation.removeStatusListener(onRouteStatusChanged);
+            _startInitialMenuHideTimer(delay);
+          }
+        }
+
+        routeAnimation.addStatusListener(onRouteStatusChanged);
+        return;
+      }
+      _startInitialMenuHideTimer(delay);
+    });
+  }
+
+  void _startInitialMenuHideTimer(Duration delay) {
+    if (_initialMenuHideCancelled || !_mounted) return;
+    _initialMenuHideTimer?.cancel();
+    _initialMenuHideTimer = Timer(delay, () {
+      _initialMenuHideTimer = null;
+      if (_initialMenuHideCancelled || !_mounted) return;
+      if (ref.read(readerMenuVisibleProvider)) {
+        ref.read(readerMenuVisibleProvider.notifier).setVisible(false);
+        onSyncSystemUi(force: true);
+      }
+      if (!_mounted) return;
+      final readSetting = ref.readEffectiveReadSetting();
+      volumeController.sync(readSetting, ref.read(readerMenuVisibleProvider));
+    });
+  }
 
   /// 桌面端切换全屏。
   Future<void> toggleDesktopFullscreen() async {
@@ -115,10 +171,6 @@ class ReaderLifecycleController {
             .setFullscreen(isFullscreen);
         _desktopFullscreenService.syncFullscreen(isFullscreen);
       }
-      onSyncSystemUi(force: true);
-      await Future.delayed(const Duration(milliseconds: 200));
-      if (!_mounted) return;
-      ref.read(readerMenuVisibleProvider.notifier).setVisible(false);
       onSyncSystemUi(force: true);
       if (!_mounted) return;
       final readSetting = ref.readEffectiveReadSetting();

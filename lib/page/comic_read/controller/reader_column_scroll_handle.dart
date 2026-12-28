@@ -98,8 +98,9 @@ class ReaderColumnScrollHandle {
 
     if (clampedTarget == pivot) {
       final position = scrollController.position;
+      final targetOffset = pivot == 0 ? 0.0 : -topOffset;
       scrollController.jumpTo(
-        0.0.clamp(position.minScrollExtent, position.maxScrollExtent),
+        targetOffset.clamp(position.minScrollExtent, position.maxScrollExtent),
       );
       return;
     }

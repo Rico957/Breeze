@@ -80,6 +80,7 @@ class ReaderHistoryService {
     _source = source;
     _comicId = comicId;
     _comicInfo = null;
+    _history = null;
     _markedChapterId = null;
     _lastSavedChapterId = null;
     _lastSavedChapterOrder = null;

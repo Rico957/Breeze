@@ -177,9 +177,7 @@ class EpButtonWidget extends StatelessWidget {
           ComicReadRoute(
             comicInfo: record,
             comicId: record.comicId,
-            type: type == ComicEntryType.history
-                ? ComicEntryType.historyAndDownload
-                : ComicEntryType.download,
+            type: ComicEntryType.download,
             order: local.order,
             chapterId: local.id,
             requestId: local.effectiveRequestId,
@@ -194,9 +192,11 @@ class EpButtonWidget extends StatelessWidget {
         return;
       }
     }
-    final resolvedType = type == ComicEntryType.history
-        ? ComicEntryType.normal
-        : type;
+    final resolvedType = switch (type) {
+      ComicEntryType.history => ComicEntryType.normal,
+      ComicEntryType.historyAndDownload => ComicEntryType.download,
+      _ => type,
+    };
     final chapterExtern = Map<String, dynamic>.from(doc.extern);
     if (!context.mounted) return;
     context.pushRoute(

@@ -150,6 +150,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
   int _einkTurnCount = 0;
   bool _isUserScrollActive = false;
   bool _isDisposed = false;
+  bool _isHistoryReady = false;
   int _lastKnownStoredPageIndex = 1;
 
   bool get _isDesktopPlatform =>
@@ -280,7 +281,21 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
       isHistoryEntry: () => _config.isHistoryEntry,
       jumpToGlobalSlot: (target) => _jumpToGlobalSlot(target),
     );
-    unawaited(_historyController.init());
+    unawaited(_initHistory());
+  }
+
+  Future<void> _initHistory() async {
+    try {
+      await _historyController.init();
+    } catch (_) {}
+    if (!mounted || _isDisposed) return;
+    final loaded = ref.read(readerInitialChapterProvider).asData?.value;
+    if (loaded != null && !_lifecycleController.hasBootstrappedReadState) {
+      _onInitialChapterReady(loaded);
+    }
+    setState(() {
+      _isHistoryReady = true;
+    });
   }
 
   void _initLifecycleController() {
@@ -347,7 +362,9 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
       readerInitialChapterProvider,
       (previous, next) {
         final loaded = next.asData?.value;
-        if (loaded != null && !_lifecycleController.hasBootstrappedReadState) {
+        if (loaded != null &&
+            _isHistoryReady &&
+            !_lifecycleController.hasBootstrappedReadState) {
           _onInitialChapterReady(loaded);
         }
       },
@@ -451,6 +468,18 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
     ref.read(readerImageSizeProvider);
     ref.read(readerSeamlessProvider);
 
+    // 在视图首帧前同步预设初始进度槽位，避免操作栏先显示第 1 页再跳到历史页。
+    final initialTargetSlot = _historyController.resolveInitialTargetGlobalSlot(
+      ref,
+    );
+    if (initialTargetSlot != null && initialTargetSlot > 0) {
+      _suppressViewportSlotSync = true;
+      ref.read(readerProgressProvider.notifier).jumpToSlot(initialTargetSlot);
+      ref
+          .read(readerSeamlessProvider.notifier)
+          .applyCurrentChapterByGlobalSlot(initialTargetSlot, readSetting);
+    }
+
     _syncAutoRead(readSetting);
     _prefetchImagesAroundSlot(
       ref.read(readerProgressProvider).currentSlot,
@@ -463,8 +492,10 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
       _historyController.handleHistoryScroll(
         ref: ref,
         isMounted: () => mounted,
+        precomputedTargetSlot: initialTargetSlot,
       ),
     );
+    _lifecycleController.scheduleInitialMenuAutoHide();
   }
 
   // ==================== 视图构建 ====================
@@ -481,7 +512,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ComicErrorWidget(error: error),
         data: (loaded) {
-          if (loaded == null) {
+          if (loaded == null || !_isHistoryReady) {
             return const Center(child: CircularProgressIndicator());
           }
           if (!_lifecycleController.hasBootstrappedReadState) {
@@ -566,6 +597,7 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
   }
 
   void _toggleVisibility() {
+    _lifecycleController.cancelInitialMenuAutoHide();
     ref.read(readerMenuVisibleProvider.notifier).toggle();
     _syncVolumeInterception();
     unawaited(
@@ -856,7 +888,8 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
 
       final layout = ref.read(readerSlotLayoutProvider);
       _jumpColumnRoughOffset(safeTarget, readSetting);
-      if (safeTarget == layout.columnCenterSlot) {
+      if (safeTarget == layout.columnCenterSlot &&
+          layout.columnCenterSlot == 0) {
         await _waitPostFrame();
         return;
       }
@@ -979,7 +1012,8 @@ class _ComicReadViewState extends ConsumerState<_ComicReadView>
             return;
           }
         }
-        if (safeTarget != layout.columnCenterSlot) {
+        if (safeTarget != layout.columnCenterSlot ||
+            layout.columnCenterSlot > 0) {
           await _columnScrollHandle.jumpPreciseToGlobalSlot(
             layout: ref.read(readerSlotLayoutProvider),
             targetGlobalSlot: safeTarget,

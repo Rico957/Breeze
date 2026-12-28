@@ -82,59 +82,59 @@ class ReaderHistoryController {
 
   int getHistoryPageIndex() => _service.lastPageIndex;
 
+  /// 同步解析进入阅读器时应定位到的初始全局槽位（历史位置或默认起始位置）。
+  ///
+  /// 若无需跳转（保持第 0 槽）或数据尚未就绪，返回 `null`。
+  int? resolveInitialTargetGlobalSlot(WidgetRef ref) {
+    if (isSkipped) return null;
+    if (ref.read(readerProgressProvider).currentSlot > 0) return null;
+
+    final readSetting = readEffectiveSetting();
+    final seamless = ref.read(readerSeamlessProvider.notifier);
+    final totalSlots = ref.read(readerTotalSlotsProvider);
+    if (totalSlots <= 0) return null;
+
+    final historyIndex = getHistoryPageIndex();
+    final shouldScrollHistory = isHistoryEntry() && (historyIndex - 1 != 0);
+
+    if (!shouldScrollHistory) {
+      if (isHistoryEntry() || !seamless.isSeamlessEnabled) return null;
+      final targetIndex = seamless
+          .resolveEntryDefaultGlobalSlot(readSetting)
+          .clamp(0, totalSlots - 1);
+      return targetIndex == 0 ? null : targetIndex;
+    }
+
+    final enableDoublePage = readSetting.doublePageMode;
+    var targetIndex = getSlotIndexFromStoredHistoryPage(
+      storedHistoryPage: historyIndex,
+      enableDoublePage: enableDoublePage,
+      insertLeadingBlank:
+          enableDoublePage && readSetting.doublePageLeadingBlank,
+    );
+    if (seamless.isSeamlessEnabled) {
+      targetIndex = seamless.resolveHistoryGlobalSlot(
+        targetIndex,
+        readSetting,
+      );
+    }
+    return targetIndex.clamp(0, totalSlots - 1);
+  }
+
   /// 章节成功加载后恢复历史阅读位置，仅执行一次。
   Future<void> handleHistoryScroll({
     required WidgetRef ref,
     required bool Function() isMounted,
+    int? precomputedTargetSlot,
   }) async {
     if (isSkipped || _isHandlingHistoryScroll || !isMounted()) return;
 
-    if (ref.read(readerProgressProvider).currentSlot > 0) {
-      isSkipped = true;
-      return;
-    }
-
-    var shouldScroll = isHistoryEntry();
-    final historyIndex = getHistoryPageIndex();
-    if (shouldScroll) {
-      shouldScroll &= (historyIndex - 1 != 0);
-    }
-
-    if (!shouldScroll) {
-      if (isHistoryEntry()) {
-        if (_historyLoadCompleted) {
-          isSkipped = true;
-        }
-        return;
-      }
-      final readSetting = readEffectiveSetting();
-      final seamless = ref.read(readerSeamlessProvider.notifier);
-      if (!seamless.isSeamlessEnabled) {
+    final targetIndex =
+        precomputedTargetSlot ?? resolveInitialTargetGlobalSlot(ref);
+    if (targetIndex == null) {
+      if (_historyLoadCompleted || !isHistoryEntry()) {
         isSkipped = true;
-        return;
       }
-
-      final totalSlots = ref.read(readerTotalSlotsProvider);
-      if (totalSlots <= 0) return;
-      final targetIndex = seamless
-          .resolveEntryDefaultGlobalSlot(readSetting)
-          .clamp(0, totalSlots - 1);
-      if (targetIndex == 0) {
-        isSkipped = true;
-        return;
-      }
-
-      _isHandlingHistoryScroll = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        try {
-          await Future.delayed(Duration.zero);
-          if (!isMounted()) return;
-          await jumpToGlobalSlot(targetIndex);
-          isSkipped = true;
-        } finally {
-          _isHandlingHistoryScroll = false;
-        }
-      });
       return;
     }
 
@@ -144,26 +144,6 @@ class ReaderHistoryController {
         // 延迟到下一事件循环，确保列表/分页容器完成首次布局。
         await Future.delayed(Duration.zero);
         if (!isMounted()) return;
-
-        final readSetting = readEffectiveSetting();
-        final totalSlots = ref.read(readerTotalSlotsProvider);
-        if (totalSlots <= 0) return;
-
-        final enableDoublePage = readSetting.doublePageMode;
-        var targetIndex = getSlotIndexFromStoredHistoryPage(
-          storedHistoryPage: historyIndex,
-          enableDoublePage: enableDoublePage,
-          insertLeadingBlank:
-              enableDoublePage && readSetting.doublePageLeadingBlank,
-        );
-        final seamless = ref.read(readerSeamlessProvider.notifier);
-        if (seamless.isSeamlessEnabled) {
-          targetIndex = seamless.resolveHistoryGlobalSlot(
-            targetIndex,
-            readSetting,
-          );
-        }
-        targetIndex = targetIndex.clamp(0, totalSlots - 1);
         await jumpToGlobalSlot(targetIndex);
         isSkipped = true;
       } finally {
