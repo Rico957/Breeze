@@ -133,5 +133,5 @@ incremental = true
 host-fronting = ["breeze-core/host-fronting"]
 
 [patch.crates-io]
-# quickjs-ng 0.15.1 + 安全/性能补丁，补丁清单见 fork 仓库的 PATCHES.md。
-rquickjs-sys = { git = "https://github.com/deretame/breeze-rquickjs-sys", rev = "e26cb76ba763f398cd3187c8bd1b508b23af3816" }
+# quickjs-ng 0.19.0+ (master f7a7f074) + 安全/性能补丁，补丁清单见 fork 仓库的 PATCHES.md。
+rquickjs-sys = { git = "https://github.com/deretame/breeze-rquickjs-sys", rev = "7c8b7a35fa2416d0fb52b3c267e17e6fc15ba61b" }

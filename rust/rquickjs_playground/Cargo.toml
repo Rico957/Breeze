@@ -13,7 +13,7 @@ host-fs = []
 host-fronting = []
 
 [dependencies]
-rquickjs = { version = "0.12.0", features = ["bindgen", "futures", "parallel", "loader", "macro"] }
+rquickjs = { version = "0.15.0", features = ["bindgen", "futures", "parallel", "loader", "macro"] }
 fluent-bundle = "0.15"
 unic-langid = { version = "0.9", features = ["macros"] }
 serde_json = "1.0.150"
@@ -100,4 +100,4 @@ tiny_http = "0.12.0"
 regex = "1.12.4"
 
 [patch.crates-io]
-rquickjs-sys = { git = "https://github.com/deretame/breeze-rquickjs-sys", rev = "e26cb76ba763f398cd3187c8bd1b508b23af3816" }
+rquickjs-sys = { git = "https://github.com/deretame/breeze-rquickjs-sys", rev = "7c8b7a35fa2416d0fb52b3c267e17e6fc15ba61b" }

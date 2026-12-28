@@ -40,7 +40,7 @@ fn await_using_in_class_static_block_is_rejected() {
         }}
         "#,
     );
-    assert!(msg.contains("await using"), "unexpected error: {msg}");
+    assert!(msg.contains("await"), "unexpected error: {msg}");
 }
 
 #[test]

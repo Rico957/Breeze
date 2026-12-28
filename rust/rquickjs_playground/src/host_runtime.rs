@@ -743,10 +743,14 @@ impl HostRuntime {
         };
 
         tokio::spawn(async move {
-            let result: Result<String, String> = context
+            let result = context
                 .async_with(async |ctx| run_js_task(ctx, task).await)
                 .await;
-            let outcome = result.unwrap_or_else(|message| task_error_output(&message));
+            let outcome = match result {
+                Ok(Ok(value)) => value,
+                Ok(Err(message)) => task_error_output(&message),
+                Err(job_err) => task_error_output(&format!("{job_err}")),
+            };
             with_runtime_shared(runtime_id, |shared| {
                 finalize_task_and_notify(shared, id, Ok(outcome));
                 let _ = shared
@@ -989,17 +993,18 @@ impl HostRuntime {
     }
 
     pub async fn pump_jobs(&self, max_jobs: usize) -> Result<usize, String> {
-        let mut executed = 0usize;
-        while executed < max_jobs && self.runtime.is_job_pending().await {
-            match self.runtime.execute_pending_job().await {
-                Ok(true) => executed += 1,
-                Ok(false) => break,
-                Err(err) => {
-                    return Err(crate::tr!("failed-to-execute-js-event-loop-job", err = err));
-                }
-            }
+        if max_jobs == 0 || !self.runtime.is_job_pending().await {
+            return Ok(0);
         }
-        Ok(executed)
+        match self
+            .context
+            .with(|ctx| Ok::<_, rquickjs::Error>(ctx.drain_jobs()))
+            .await
+        {
+            Ok(Ok(())) => Ok(1),
+            Ok(Err(err)) => Err(crate::tr!("failed-to-execute-js-event-loop-job", err = err)),
+            Err(err) => Err(crate::tr!("failed-to-execute-js-event-loop-job", err = err)),
+        }
     }
 
     pub async fn with_context<R>(
