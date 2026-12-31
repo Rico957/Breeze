@@ -14,6 +14,7 @@ class I18nHelper {
   /// 新增语言时在这里补充对应的国家/地区代码；未补充时回退到只有 languageCode。
   static const Map<AppLocale, Locale> _flutterLocaleMap = {
     AppLocale.zhCn: Locale('zh', 'CN'),
+    AppLocale.zhTw: Locale('zh', 'TW'),
     AppLocale.enUs: Locale('en', 'US'),
   };
 
@@ -27,6 +28,19 @@ class I18nHelper {
   /// 通过遍历 [AppLocale.values] 实现，新增语言后无需修改此处。
   static AppLocale? toAppLocale(Locale locale) {
     final code = locale.languageCode.toLowerCase();
+    final country = locale.countryCode?.toUpperCase();
+    final script = locale.scriptCode?.toLowerCase();
+    // 先精确匹配地区/文字系统，避免 zh_TW 误配到排在前面的 zh_CN。
+    for (final appLocale in AppLocale.values) {
+      final flutterLocale = toFlutterLocale(appLocale);
+      if (flutterLocale.languageCode.toLowerCase() != code) continue;
+      if (country != null &&
+          flutterLocale.countryCode?.toUpperCase() == country) {
+        return appLocale;
+      }
+      if (script == 'hant' && appLocale == AppLocale.zhTw) return appLocale;
+      if (script == 'hans' && appLocale == AppLocale.zhCn) return appLocale;
+    }
     for (final appLocale in AppLocale.values) {
       if (appLocale.languageCode.toLowerCase() == code) {
         return appLocale;
@@ -40,13 +54,7 @@ class I18nHelper {
   /// 新增语言后无需修改此处。
   static AppLocale? parseAppLocale(String? value) {
     if (value == null || value.isEmpty) return null;
-    final languageCode = value.split(RegExp(r'[-_]')).first.toLowerCase();
-    for (final appLocale in AppLocale.values) {
-      if (appLocale.languageCode.toLowerCase() == languageCode) {
-        return appLocale;
-      }
-    }
-    return null;
+    return toAppLocale(localeFromBcp47(value.replaceAll('_', '-')));
   }
 
   /// 返回 [AppLocale] 在用户界面中的显示名称。
@@ -55,6 +63,7 @@ class I18nHelper {
   static String displayName(AppLocale locale) {
     return switch (locale) {
       AppLocale.zhCn => t.settings.languageZhCn,
+      AppLocale.zhTw => t.settings.languageZhTw,
       AppLocale.enUs => t.settings.languageEnUs,
     };
   }
