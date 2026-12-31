@@ -1,0 +1,153 @@
+name: Build zh_TW Test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - zhtw-test
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: true
+          dotnet: true
+          haskell: false
+          large-packages: false
+          docker-images: true
+          preinstalled-runtimes: true
+          swap-storage: false
+
+      - name: Recreate Android SDK directory
+        run: |
+          sudo mkdir -p /usr/local/lib/android/sdk
+          sudo chown -R $USER:$USER /usr/local/lib/android
+
+      - name: Install LLVM/Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev libclang-dev clang
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Platform 37
+        run: yes | sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Dart SDK
+        uses: dart-lang/setup-dart@v1
+
+      - name: Set up Flutter (FVM)
+        run: |
+          dart pub global activate fvm
+          echo "$HOME/.pub-cache/bin" >> $GITHUB_PATH
+          export PATH="$PATH:$HOME/.pub-cache/bin"
+          fvm install && fvm use --force
+          echo "$GITHUB_WORKSPACE/.fvm/flutter_sdk/bin" >> $GITHUB_PATH
+
+      - name: Install Rust (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust
+
+      - name: Read NDK version
+        id: ndk-config
+        run: |
+          NDK_VER=$(grep "ndkVersion" android/app/build.gradle.kts | awk -F'"' '{print $2}')
+          echo "ndk_version=$NDK_VER" >> $GITHUB_OUTPUT
+
+      - name: Cache Android NDK
+        uses: actions/cache@v5
+        with:
+          path: /usr/local/lib/android/sdk/ndk/${{ steps.ndk-config.outputs.ndk_version }}
+          key: ${{ runner.os }}-android-ndk-${{ steps.ndk-config.outputs.ndk_version }}
+
+      - name: Install Android NDK
+        run: yes | sdkmanager "ndk;${{ steps.ndk-config.outputs.ndk_version }}"
+
+      - name: Install Android CMake
+        run: yes | sdkmanager "cmake;3.22.1"
+
+      - name: Set NDK environment
+        run: |
+          NDK_VER=${{ steps.ndk-config.outputs.ndk_version }}
+          ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
+          NDK_PATH="$ANDROID_HOME/ndk/$NDK_VER"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> $GITHUB_ENV
+          echo "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Accept Android licenses
+        run: yes | fvm flutter doctor --android-licenses || true
+
+      - name: Flutter pub get
+        run: fvm flutter pub get
+
+      - name: Generate i18n (slang)
+        run: |
+          fvm flutter pub run slang
+          ls -l lib/i18n/
+          grep -n "zhTw" lib/i18n/strings.g.dart | head
+
+      - name: Analyze i18n helper
+        run: fvm flutter analyze lib/i18n/i18n_helper.dart
+
+      - name: Cache waifu2x deps
+        uses: actions/cache@v5
+        with:
+          path: third_party/android_ncnn_deps
+          key: ${{ runner.os }}-android-waifu2x-deps-${{ hashFiles('script/android/prepare_android_waifu2x_deps.py', 'script/android/build_ncnn_static_android.py', 'script/android/build_waifu2x_cli_android.py', 'android/app/src/main/cpp/waifu2x_cli/CMakeLists.txt') }}
+
+      - name: Cache ncnn source
+        uses: actions/cache@v5
+        with:
+          path: third_party/ncnn-src
+          key: ${{ runner.os }}-android-ncnn-src-${{ hashFiles('script/android/build_ncnn_static_android.py') }}
+
+      - name: Cache RealSR source
+        uses: actions/cache@v5
+        with:
+          path: third_party/RealSR-NCNN-Android
+          key: ${{ runner.os }}-android-realsr-src-${{ hashFiles('script/android/build_waifu2x_cli_android.py') }}
+
+      - name: Prepare waifu2x deps
+        run: python3 script/android/prepare_android_waifu2x_deps.py
+
+      - name: Build static ncnn
+        run: python3 script/android/build_ncnn_static_android.py
+
+      - name: Build waifu2x CLI
+        run: python3 script/android/build_waifu2x_cli_android.py
+
+      - name: Build debug APK
+        run: fvm dart ./script/build/build_apk.dart debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: breeze-zhtw-test-apk
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
