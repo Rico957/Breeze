@@ -85,6 +85,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 繁中測試版與官方版並存安裝，不覆蓋官方版資料。
+            applicationIdSuffix = ".zhtw"
+            versionNameSuffix = "-zhtw-test"
+        }
         release {
             signingConfig = signingConfigs["release"]
             proguardFiles(
